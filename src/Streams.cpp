@@ -205,10 +205,24 @@ namespace Plugin
 			if (!a_light || (!sprayRecord && !beams.contains(a_light))) {
 				return false;
 			}
-			// a spray or bolt only creatures cast keeps the game's own light and gets no row: every creature light is Creatures'
+			// a spray or bolt only creatures cast gets no row and wears a plain copy of the light it had: the record itself would take
+			// RE::Light's raised config of ours. Every creature light is Creatures'
 			if (CreatureProjectile(a_proj)) {
 				++creature;
-				return false;
+				auto [it, fresh] = plainOf.try_emplace(a_light, nullptr);
+				if (fresh) {
+					it->second = CopyOf(a_light);
+					if (it->second) {
+						gPlain.insert(it->second);
+					} else {
+						++failed;
+					}
+				}
+				if (!it->second) {
+					return false;
+				}
+				a_light = it->second;
+				return true;
 			}
 			// a spray (flamethrower or cone) on a spray record, or a beam our data lights: its own raised copy
 			const bool spray = a_proj && sprayRecord && (a_proj->IsFlamethrower() || a_proj->IsCone());
@@ -313,7 +327,7 @@ namespace Plugin
 		if (clouds) {
 			SKSE::log::info("stream lights: {} cone(s) hold one light where their cloud is", clouds);
 		}
-		SKSE::log::info("stream lights: {} spray / bolt projectile(s) only creatures fire keep the game's own light (Creatures')", creature);
+		SKSE::log::info("stream lights: {} spray / bolt projectile(s) only creatures fire wear a plain copy of their own light, no row (Creatures')", creature);
 		SKSE::log::info("stream lights: {} of their own light copies wear Illuminated's look for that light ({})", looked,
 			InverseSquare() ? "inverse square" : "made plain - no inverse square shader");
 		SKSE::log::info(
