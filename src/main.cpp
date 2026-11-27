@@ -159,8 +159,33 @@ namespace
 		Fade::OnGameLoading();
 	}
 
+	// his checklist 861 answer "c": with Illuminated installed too, neither mod runs and one message tells the player to remove one.
+	// Illuminated.dll below 4.0 is the Illuminated mod; the core that takes its file name is numbered from 4.0 (its audit's C27)
+	std::atomic<bool> gBothLightingMods{ false };
+
+	[[nodiscard]] bool IlluminatedModLoaded()
+	{
+		const auto module = GetModuleHandleA("Illuminated.dll");
+		if (!module) {
+			return false;
+		}
+		std::array<wchar_t, MAX_PATH> path{};
+		const auto                    version = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0 ? REL::GetFileVersion(path.data()) : std::nullopt;
+		return !version || *version < REL::Version(4, 0, 0, 0);
+	}
+
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
 	{
+		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && IlluminatedModLoaded()) {
+			gBothLightingMods = true;
+			SKSE::log::critical("Illuminated - Spell Lighting NG is installed too: RELight - Spell Lighting NG does not run this session");
+		}
+		if (gBothLightingMods) {
+			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
+				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so neither runs. Remove one of them.");
+			}
+			return;
+		}
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			Fade::OnPluginLoad();       // the fading module: logs whether powerofthree's Tweaks (required) keeps the editor IDs
@@ -206,6 +231,8 @@ namespace
 				SKSE::log::warn("the save did not load: this game's lights are made again");
 				Plugin::RenewAfterFailedLoad();
 			}
+			// a save holds the Burn'em Banners global as it was when it was made: the menu's switch wins (Illuminated's ApplyGlobals)
+			Plugin::SyncBurnEmGlobal();
 			Plugin::ApplyWards("a save loaded");  // a ward mod that resets art at load may have put it back
 			Plugin::RefindHandLights();           // Dynamic Wards 2.0's ranked hand art, set at data load in whichever order
 			Plugin::WatchWeaponLights();          // a loaded game is a cell change of hers

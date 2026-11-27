@@ -39,6 +39,7 @@
 #include "EnbShaderLights.h"
 #include "Plugin.h"
 #include "NatureKind.h"
+#include "SettingsFile.h"
 #include "StrangeRunes.h"
 
 namespace Plugin
@@ -225,9 +226,16 @@ namespace Plugin
 			return false;
 		}
 
+		// the file is there and was not read whole (locked, UTF-16, too big, cut short): the defaults this session, never written over
+		std::atomic_bool gUnread{ false };
+
 		// the file itself: written beside itself and moved over, on the thread that calls it (the main thread - SaveSettings)
 		void WriteSettingsFile()
 		{
+			if (gUnread) {
+				SKSE::log::warn("settings: not saved - {} was not read whole this session", kPath);
+				return;
+			}
 			std::ostringstream text;
 			text << "; RELight - Spell Lighting NG - written by its menu (SKSE Menu Framework)\n[Settings]\n";
 			for (const auto& k : kKeys) {
@@ -264,7 +272,13 @@ namespace Plugin
 	void LoadSettings(bool a_log)
 	{
 		gOtherSwitches.clear();
-		std::ifstream            in(Fade::SettingsText::ReadFrom(kPath, kOldPath));
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		const auto from = Fade::SettingsText::ReadFrom(kPath, kOldPath);
+		const auto file = SettingsFile::Whole(from);
+		if (file.Unreadable() && !gUnread.exchange(true)) {
+			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
+		}
+		std::istringstream       in(file.text);
 		std::string              line;
 		std::string              section;
 		std::size_t              read = 0;
@@ -329,7 +343,8 @@ namespace Plugin
 				}
 			}
 		}
-		if (!picksRead) {
+		// an unreadable file is not a file with no picks: nothing is carried over from the 2.5 install over it
+		if (!picksRead && !gUnread) {
 			CarryOldPicks(a_log);
 		}
 		if (!handShadowsRead) {

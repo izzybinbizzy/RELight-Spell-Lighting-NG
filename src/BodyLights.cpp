@@ -85,15 +85,16 @@ namespace Plugin
 
 		struct Live
 		{
-			RE::NiPointer<RE::ReferenceEffect> art;  // held, so its address is never another art's while we keep it
-			const Stream*                      body{ nullptr };
-			RE::NiPointer<RE::NiNode>          node;  // what it hangs on
-			RE::NiPointer<RE::BSLight>         bs;
-			RE::NiPointer<RE::NiPointLight>    light;
-			float                              written{ -1.0f }, wroteReach{ -1.0f };
-			bool                               seen{ false };
-			bool                               hers{ false };   // on the player: never counted under the cap
-			float                              distSq{ 0.0f };  // its actor's squared distance to her, this frame
+			const RE::ReferenceEffect*      art{ nullptr };  // its address only, never held: read only under the game's effect lock (a held effect is torn down at its end)
+			const Stream*                   body{ nullptr };
+			RE::NiPointer<RE::NiNode>       node;  // what it hangs on
+			RE::NiPointer<RE::BSLight>      bs;
+			RE::NiPointer<RE::NiPointLight> light;
+			float                           written{ -1.0f }, wroteReach{ -1.0f };
+			bool                            seen{ false };
+			bool                            hers{ false };   // on the player: never counted under the cap
+			float                           distSq{ 0.0f };  // its actor's squared distance to her, this frame
+			float                           fec{ 1.0f };     // FEC's body fade, read off the live effect at the last walk
 		};
 
 		// past the cap a nearer glow takes the farthest one's place only when it is clearly nearer (3/4 of the distance), so two
@@ -122,9 +123,10 @@ namespace Plugin
 		};
 		std::vector<Failed> gFailed;
 
-		// new body art is looked for when an art starts anywhere (ReferenceEffect Init, Hooks.cpp - any thread; only a flag: an effect
-		// kept by reference from its Init can be destroyed all the same), an actor's 3D or her cell comes in, and at a loaded game; between looks, under
-		// the game's effect lock as a walk is, only the lights already lit are checked, each off its own art
+		// new body art is looked for when an art starts or leaves the game's list anywhere (ReferenceEffect Init, BSTempEffect Detach,
+		// Hooks.cpp - any thread; only a flag: an effect kept by reference from its Init can be destroyed all the same), an actor's 3D or her
+		// cell comes in, and at a loaded game; between looks, under the game's effect lock as a walk is, only the lights already lit are
+		// checked, each off its own art's address
 		std::atomic<bool> gArtStarted{ false };
 		std::atomic<bool> gLookNow{ true };
 		// an art's model loads a moment after it starts: looked for again until its 3D is in, at most this many updates
@@ -244,12 +246,13 @@ namespace Plugin
 		// one art the walk found to light: made after the walk, the nearest first
 		struct Todo
 		{
-			RE::NiPointer<RE::ReferenceEffect> art;
-			const Stream*                      body{};
-			RE::NiPointer<RE::NiNode>          node;
-			bool                               hers{};
-			RE::FormID                         formId{};
-			float                              distSq{};
+			const RE::ReferenceEffect* art{};  // its address only: never read after the walk, never ours to hold
+			const Stream*              body{};
+			RE::NiPointer<RE::NiNode>  node;
+			bool                       hers{};
+			RE::FormID                 formId{};
+			float                      distSq{};
+			float                      fec{ 1.0f };  // read off the live effect during the walk
 		};
 
 		// made and put in the scene after the walk (the game holds its effect list's lock through it), the nearest first; at the
@@ -258,11 +261,11 @@ namespace Plugin
 		{
 			std::ranges::sort(a_todo, {}, &Todo::distSq);
 			for (const auto& t : a_todo) {
-				auto*       art = t.art.get();
+				const auto* art = t.art;
 				auto*       node = t.node.get();
 				const auto* body = t.body;
 				const bool  hers = t.hers;
-				if (const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art.get() == art; }); have != gLive.end()) {
+				if (const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art == art; }); have != gLive.end()) {
 					TakeOff(*have, a_scene);
 					gLive.erase(have);
 				}
@@ -289,7 +292,7 @@ namespace Plugin
 					gLive.erase(farthest);
 					gCapWaiting = true;  // the one it lost to may move away
 				}
-				const float       fade = body->fade * a_scale * FecBodyFade(art);
+				const float       fade = body->fade * a_scale * t.fec;
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
 				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download (his checklist 262, "b")
@@ -308,7 +311,8 @@ namespace Plugin
 				if (failed != gFailed.end()) {
 					gFailed.erase(failed);  // made at last: a later failure warns again
 				}
-				gLive.push_back({ t.art, body, t.node, RE::NiPointer<RE::BSLight>(bs), RE::NiPointer<RE::NiPointLight>(light), fade, reach, true, hers });
+				gLive.push_back(
+					{ art, body, t.node, RE::NiPointer<RE::BSLight>(bs), RE::NiPointer<RE::NiPointLight>(light), fade, reach, true, hers, t.distSq, t.fec });
 				if (++gMade <= 16) {
 					SKSE::log::info("[BODY] {} | on {:08X} at {} | fade {:.2f} | radius {:.0f}", body->key, t.formId, node->name.c_str(), fade, reach);
 				}
@@ -345,7 +349,7 @@ namespace Plugin
 		void RetuneLit(float a_scale, float a_reachScale)
 		{
 			for (auto& v : gLive) {
-				const float fade = v.body->fade * a_scale * FecBodyFade(v.art.get());
+				const float fade = v.body->fade * a_scale * v.fec;
 				const float reach = v.body->radius * a_reachScale;
 				if (fade != v.written || reach != v.wroteReach) {
 					RetuneOwnLight(v.light.get(), *v.body, fade, reach, reach != v.wroteReach);
@@ -422,7 +426,8 @@ namespace Plugin
 			}
 			// a faded-out FEC body is not seen: its light comes off and leaves the glow cap
 			// a body glow on art of a nature kind switched off is let go too (his answer 2026-11-22)
-			if (!body || !OptionLit(body->option) || FecBodyFade(art) <= 0.0f || (model && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(model->artObject)))) {
+			const float fec = body ? FecBodyFade(art) : 0.0f;
+			if (!body || !OptionLit(body->option) || fec <= 0.0f || (model && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(model->artObject)))) {
 				return;
 			}
 			const auto ref = art->target.get();
@@ -449,24 +454,30 @@ namespace Plugin
 			}
 			const float distSq = actor == player ? 0.0f : player->GetPosition().GetSquaredDistance(actor->GetPosition());
 			// already lit: kept, unless its node was rebuilt (a view switch, a new 3D) - then it is made again below
-			const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art.get() == art; });
+			const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art == art; });
 			if (have != gLive.end() && have->node.get() == node && have->body == body) {
 				have->seen = true;
+				have->fec = fec;
 				have->distSq = distSq;
 				return;
 			}
-			todo.push_back(
-				{ RE::NiPointer<RE::ReferenceEffect>(art), body, RE::NiPointer<RE::NiNode>(node), actor == player, actor->GetFormID(), distSq });
+			todo.push_back({ art, body, RE::NiPointer<RE::NiNode>(node), actor == player, actor->GetFormID(), distSq, fec });
 		};
-		if (!hidden && look) {
-			lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
-				consider(a_effect);
-				return RE::BSContainer::ForEachResult::kContinue;
-			});
-		} else if (!hidden) {
+		if (!hidden && (look || !gLive.empty())) {
+			// the game's lock only with something to read: its effect threads wait on it. Every art leaving the game's list passes its
+			// Detach hook (Hooks.cpp ArtDetach, both kinds), which asks for a look: with none asked under the lock, each lit address is
+			// still in the list, so alive and never torn down. One asked since this pass began walks the list now (the lock lets the
+			// thread that holds it take it again)
 			RE::BSSpinLockGuard locker(lists->magicEffectsLock);
-			for (std::size_t i = 0, n = gLive.size(); i < n; ++i) {
-				consider(gLive[i].art.get());
+			if (look || gLookNow.load(std::memory_order_relaxed) || gArtStarted.load(std::memory_order_relaxed)) {
+				lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+					consider(a_effect);
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			} else {
+				for (const auto& v : gLive) {
+					consider(const_cast<RE::ReferenceEffect*>(v.art));
+				}
 			}
 		}
 		if (look && noBody && gBodyLooks.load(std::memory_order_relaxed) > 0) {

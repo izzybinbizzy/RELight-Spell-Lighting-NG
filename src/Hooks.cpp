@@ -389,20 +389,15 @@ namespace
 		// a casting light it has no config for (an in-memory record can have none)
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
 		RE::NiPointLight*   made = nullptr;
-		Plugin::Dressed     dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
+		Plugin::Dressed     dressed{};          // what a hand light's dress wrote: its Brightness bases (the task carries them)
+		bool                herShadow = false;  // noted in the task, once Keep.cpp holds the light: never a raw pointer before that
 		if (hand) {
 			// her own hand lights cast shadows with the optional Bottled Shaders shadow download; with both hands lit
 			// PlaceHerShadow puts them at one point, so she throws one shadow
 			const bool hers = a_ref && a_ref->IsPlayerRef() && Plugin::ShadowPatch();
 			auto*      use = hers ? Plugin::ShadowTwinOf(a_light) : a_light;
 			made = netimmerse_cast<RE::NiPointLight*>(use->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
-			if (hers && use != a_light && made) {
-				LightKit::Guarded("her shadow light", [made]() {
-					std::lock_guard lock(gHerShadowLock);
-					gHerShadows.insert(made);
-					gHerShadowsAny.store(true, std::memory_order_relaxed);
-				});
-			}
+			herShadow = hers && use != a_light && made;
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
 		} else if (Plugin::IsOurLight(a_light)) {
@@ -449,7 +444,7 @@ namespace
 					}
 					// the caster held by its refcount: its hand's spell (and so its nature kind) is read on the main thread
 					tasks->AddTask([light = RE::NiPointer<RE::NiLight>(made), key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
-									   caster = RE::NiPointer<RE::TESObjectREFR>(hand ? a_ref : nullptr), left]() {
+									   caster = RE::NiPointer<RE::TESObjectREFR>(hand ? a_ref : nullptr), left, herShadow]() {
 						LightKit::Guarded("spell light task", [&]() {
 							const int nature = caster ? Plugin::NatureOfHand(caster->As<RE::Actor>(), left) : -1;
 							NoteMagicLight(light, key, ours, key.empty() ? Pulse::Kind::kNone : kind, dressed, nature);
@@ -462,9 +457,11 @@ namespace
 								std::lock_guard lock(gBudgetPendingLock);
 								gBudgetPending.erase(light.get());
 							}
-							if (!gMagicLights.contains(light.get())) {  // let go before the main thread came round: never kept
+							// her shadow twin joins the pairing only once it is kept; one let go before this task is never named
+							if (herShadow && gMagicLights.contains(light.get())) {
 								std::lock_guard lock(gHerShadowLock);
-								gHerShadows.erase(light.get());
+								gHerShadows.insert(light.get());
+								gHerShadowsAny.store(true, std::memory_order_relaxed);
 							}
 						});
 					});
@@ -733,19 +730,23 @@ namespace
 		}
 	};
 
-	// a shader effect taken off the game's list by this call is never marked finished (a temporary-effects clear): the body lights look again. Flags only
+	// every art leaving the game's list passes this call (a finished one the same frame, the exe's 41463; a shader one in a
+	// temporary-effects clear is never marked finished): the body lights look again, so between looks they read only live art. Flags only
+	template <class T>
 	struct ArtDetach
 	{
-		static void thunk(RE::ShaderReferenceEffect* a_this)
+		static void thunk(T* a_this)
 		{
-			Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
+			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
+				Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
+			}
 			Plugin::NoteArtStarted();
 			func(a_this);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 		static void                                    Install()
 		{
-			func = REL::Relocation<std::uintptr_t>(RE::ShaderReferenceEffect::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
+			func = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
 		}
 	};
 
@@ -927,7 +928,8 @@ namespace
 		EffectUpdate<RE::ModelReferenceEffect>::Install();
 		ArtInit<RE::ShaderReferenceEffect>::Install();
 		ArtInit<RE::ModelReferenceEffect>::Install();
-		ArtDetach::Install();
+		ArtDetach<RE::ShaderReferenceEffect>::Install();
+		ArtDetach<RE::ModelReferenceEffect>::Install();
 		CellAnimations::Install();
 		SKSE::log::info(
 			"projectile, explosion and hazard loads, the player update, effect updates and cell animations hooked after every "

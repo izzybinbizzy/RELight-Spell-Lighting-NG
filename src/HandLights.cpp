@@ -338,11 +338,19 @@ namespace Plugin
 	void RefindHandLights()
 	{
 		std::size_t n = 0, byPath = 0;
+		bool        none = false;
 		{
 			std::lock_guard l{ gLock };
-			if (gCopies.empty()) {
-				return;
-			}
+			none = gCopies.empty();
+		}
+		if (none) {
+			// no hand light to find again, but a save holds Strange Runes' global as it was: the switch still wins (outside gLock,
+			// as ApplyHandLights calls it)
+			StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
+			return;
+		}
+		{
+			std::lock_guard l{ gLock };
 			byPath = FindTargets(false);
 			if (ShadowPatch()) {
 				TwinCopies();  // a re-find may have made new automatic copies

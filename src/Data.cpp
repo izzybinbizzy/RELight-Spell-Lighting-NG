@@ -112,8 +112,12 @@ namespace Plugin
 			if (!FormText::ParseHex(a_text.substr(0, tilde), local)) {  // the whole text is the number (2.2's CodeRabbit round)
 				return 0;
 			}
-			auto* dh = RE::TESDataHandler::GetSingleton();
-			return dh ? dh->LookupFormID(local, a_text.substr(tilde + 1)) : 0;
+			auto*       dh = RE::TESDataHandler::GetSingleton();
+			const auto  plugin = a_text.substr(tilde + 1);
+			const auto* file = dh ? dh->LookupModByName(plugin) : nullptr;
+			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
+			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
+			return file ? dh->LookupFormID(FormText::LocalID(local, file->IsLight()), plugin) : 0;
 		}
 
 		template <class Map, class Value>
@@ -470,7 +474,8 @@ namespace Plugin
 				std::error_code inEc;
 				for (fs::recursive_directory_iterator it{ top->path(), inEc }, inEnd; !inEc && it != inEnd; it.increment(inEc)) {
 					std::error_code entryEc;
-					if (Lower(Fade::PathText(it->path().extension())) != ".json" || !it->is_regular_file(entryEc)) {
+					// exactly as Light Placer takes a file (its Manager.cpp: an exact ".json"): a ".JSON" it never reads lights nothing
+					if (it->path().extension() != ".json" || !it->is_regular_file(entryEc)) {
 						continue;
 					}
 					std::ifstream     in(it->path(), std::ios::binary);
