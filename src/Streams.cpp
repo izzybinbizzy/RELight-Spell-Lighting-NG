@@ -199,10 +199,15 @@ namespace Plugin
 				looks[l] = &look;
 			}
 		}
-		std::size_t sprays = 0, bolts = 0, failed = 0, dark = 0, looked = 0;
+		std::size_t sprays = 0, bolts = 0, failed = 0, dark = 0, looked = 0, creature = 0;
 		const auto  n = ForEachLightField(*dh, [&](const RE::BGSProjectile* a_proj, RE::TESObjectLIGH*& a_light) {
 			const bool sprayRecord = a_light && gSpraySet.contains(a_light);
 			if (!a_light || (!sprayRecord && !beams.contains(a_light))) {
+				return false;
+			}
+			// a spray or bolt only creatures cast keeps the game's own light and gets no row: every creature light is Creatures'
+			if (CreatureProjectile(a_proj)) {
+				++creature;
 				return false;
 			}
 			// a spray (flamethrower or cone) on a spray record, or a beam our data lights: its own raised copy
@@ -308,6 +313,7 @@ namespace Plugin
 		if (clouds) {
 			SKSE::log::info("stream lights: {} cone(s) hold one light where their cloud is", clouds);
 		}
+		SKSE::log::info("stream lights: {} spray / bolt projectile(s) only creatures fire keep the game's own light (Creatures')", creature);
 		SKSE::log::info("stream lights: {} of their own light copies wear Illuminated's look for that light ({})", looked,
 			InverseSquare() ? "inverse square" : "made plain - no inverse square shader");
 		SKSE::log::info(

@@ -160,6 +160,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t                           OptionOf(const RE::TESForm* a_base);                  // kNone when this mod does not light it
 	[[nodiscard]] std::size_t                           OptionOfShader(const RE::TESEffectShader* a_shader);  // an enchantment's, by editor ID
 	[[nodiscard]] bool                                  OptionLit(std::size_t a_option);                      // its switch is on, and Weapon lights if it is a weapon's
+	[[nodiscard]] bool                                  CreatureProjectile(const RE::TESForm* a_base);        // Creatures' alone: no row or raised light of ours
 	[[nodiscard]] const Stream*                         StreamOf(const RE::TESForm* a_base);                  // nullptr unless it is one of our streams
 	[[nodiscard]] const RE::NiColor*                    TintOf(const RE::TESForm* a_base);                    // an art pick's color, or nullptr
 	[[nodiscard]] const RE::NiColor*                    HandColorOf(const RE::TESForm* a_base);               // game art: its element's hand color

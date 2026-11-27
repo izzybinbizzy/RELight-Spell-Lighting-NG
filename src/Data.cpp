@@ -553,7 +553,7 @@ namespace Plugin
 			}
 		}
 		ReadCreatureBases();
-		gCreatureProjectiles = CreatureSpells::CreatureOnlyProjectiles(CreatureSpells::CreatureOnlyEffects());
+		gCreatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
 		SKSE::log::info("data: {} projectile(s) only creatures' spells fire are left to Creatures (no row of ours)", gCreatureProjectiles.size());
 		// each one named, so the derived set can be read against the old named list before that list goes
 		for (const auto* projectile : gCreatureProjectiles) {
@@ -625,6 +625,19 @@ namespace Plugin
 		return (!o.switchable || o.on) && (!o.weapons || WeaponLightsOn());
 	}
 
+	bool CreatureProjectile(const RE::TESForm* a_base)
+	{
+		// the creature bolts, cones and breaths Creatures 1.1 lights (Illuminated's StreamLights.cpp list), and every projectile only
+		// creatures' spells fire: no row or raised light of ours on them, with Creatures installed or not - the player's own
+		// projectiles on the same models keep theirs (rule file 6 1.3, the paired drop)
+		static constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
+			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
+			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
+		const auto*                                      projectile = a_base ? a_base->As<RE::BGSProjectile>() : nullptr;
+		return projectile && (gCreatureProjectiles.contains(projectile) ||
+								 std::ranges::find(kCreatureProjectiles, Lower(EditorIdOf(a_base))) != kCreatureProjectiles.end());
+	}
+
 	const Stream* StreamOf(const RE::TESForm* a_base)
 	{
 		// the Dwarven Spider's bolt (Skyrim.esm 0x4EFDF) is Illuminated - Creature Lighting NG's, row and light; the other bolts on its
@@ -633,15 +646,8 @@ namespace Plugin
 		if (!a_base || gStreams.empty() || a_base->GetFormID() == kCreatureBolt || CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner)) {
 			return nullptr;
 		}
-		// the creature bolts, cones and breaths Creatures 1.1 lights (Illuminated's StreamLights.cpp list): no row of ours on them, with
-		// Creatures installed or not - the player's own projectiles on the same models keep theirs (rule file 6 1.3, the paired drop)
-		static constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
-			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
-			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 		return Cached(gStreamCache, a_base, [&]() -> const Stream* {
-			const auto* projectile = a_base->As<RE::BGSProjectile>();
-			if (std::ranges::find(kCreatureProjectiles, Lower(EditorIdOf(a_base))) != kCreatureProjectiles.end() ||
-				(projectile && gCreatureProjectiles.contains(projectile))) {
+			if (CreatureProjectile(a_base)) {
 				return nullptr;
 			}
 			const auto key = KeyOf(a_base);

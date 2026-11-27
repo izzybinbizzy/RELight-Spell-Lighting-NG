@@ -247,7 +247,7 @@ namespace Plugin
 				}
 			}
 			// a spell only creatures cast is Creatures' to light (the paired drop): it gets no automatic hand light here
-			const auto  creatures = CreatureSpells::CreatureOnlyEffects();
+			const auto& creatures = CreatureSpells::AtDataLoad().effects;
 			std::size_t creature = 0;
 			for (auto* effect : uncovered) {
 				// a ward (its effect raises Ward Power) and any spell on a ward's hand art (named wardinhandfx - the game's, Dynamic
