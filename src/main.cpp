@@ -159,8 +159,8 @@ namespace
 		Fade::OnGameLoading();
 	}
 
-	// his checklist 861 answer "c": with Illuminated installed too, neither mod runs and one message tells the player to remove one.
-	// Illuminated.dll below 4.0 is the Illuminated mod; the core that takes its file name is numbered from 4.0 (its audit's C27)
+	// with Illuminated installed too, neither mod runs and one message tells the player to remove one: the two light the same spells.
+	// Illuminated.dll below 4.0 is the Illuminated mod; the core that takes its file name is numbered from 4.0
 	std::atomic<bool> gBothLightingMods{ false };
 
 	[[nodiscard]] bool IlluminatedModLoaded()
@@ -182,7 +182,7 @@ namespace
 		}
 		if (gBothLightingMods) {
 			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
-				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so neither runs. Remove one of them.");
+				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so RELight does not run. Remove one of them.");
 			}
 			return;
 		}
@@ -218,11 +218,13 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			Plugin::SaveLoading(true);  // before the drop: a light or row the old world makes from here on is not noted
 			ForgetOldGame();
 			LightKit::Cost::Reset();  // the worst times start again with each game
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
+			Plugin::SaveLoading(false);
 			if (a_msg->type == SKSE::MessagingInterface::kNewGame) {
 				ForgetOldGame();
 			}

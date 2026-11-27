@@ -52,6 +52,11 @@ namespace
 	// pointers: Keep.cpp holds each light, and ForgetSpellLights drops it here before it is freed
 	std::unordered_set<RE::NiLight*> gMagicLights;
 
+	// a save's pre-load moves the session on: a spell-light task queued in the old world notes nothing after it, and from the pre-load to
+	// the post-load the old world's loads still finishing queue no row
+	std::atomic<std::uint32_t> gLoadSession{ 0 };
+	std::atomic<bool>          gSaveLoading{ false };
+
 	// "Hand lights for - Everyone nearby": every other caster's casting light, its caster, and whether it is kept out now - out
 	// while the caster is far, back when near, out again when far (Illuminated's ApplyHandBudget). Main thread only; plain
 	// pointers, dropped by ForgetSpellLights
@@ -444,8 +449,12 @@ namespace
 					}
 					// the caster held by its refcount: its hand's spell (and so its nature kind) is read on the main thread
 					tasks->AddTask([light = RE::NiPointer<RE::NiLight>(made), key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
-									   caster = RE::NiPointer<RE::TESObjectREFR>(hand ? a_ref : nullptr), left, herShadow]() {
+									   caster = RE::NiPointer<RE::TESObjectREFR>(hand ? a_ref : nullptr), left, herShadow,
+									   session = gLoadSession.load(std::memory_order_relaxed)]() {
 						LightKit::Guarded("spell light task", [&]() {
+							if (session != gLoadSession.load(std::memory_order_relaxed)) {
+								return;  // an old world's light: the pre-load let every one of them go
+							}
 							const int nature = caster ? Plugin::NatureOfHand(caster->As<RE::Actor>(), left) : -1;
 							NoteMagicLight(light, key, ours, key.empty() ? Pulse::Kind::kNone : kind, dressed, nature);
 							if (budgetCaster != 0 && gMagicLights.contains(light.get())) {
@@ -739,6 +748,8 @@ namespace
 		{
 			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
 				Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
+				// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
+				LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
 			}
 			Plugin::NoteArtStarted();
 			func(a_this);
@@ -945,6 +956,16 @@ namespace Plugin
 		gMainThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);  // data load runs on the main thread
 		InstallLoadHooks();
 	}
+
+	void SaveLoading(bool a_loading) noexcept
+	{
+		if (a_loading) {
+			gLoadSession.fetch_add(1, std::memory_order_relaxed);
+		}
+		gSaveLoading.store(a_loading, std::memory_order_relaxed);
+	}
+
+	bool SaveLoadingNow() noexcept { return gSaveLoading.load(std::memory_order_relaxed); }
 
 	std::array<std::uint32_t, 12> MagicLoadWays()
 	{

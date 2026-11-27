@@ -32,28 +32,28 @@ namespace Plugin
 		// keyed by the light, which Keep.cpp holds; ForgetSliderLights drops the row before the light is freed
 		struct Seen
 		{
-			const HandFx*             fx{ nullptr };
-			Pulse::Kind               kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
-			const RE::NiColor*        tint{ nullptr };
-			const RE::TESBoundObject* from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
-			std::uint32_t             tintEpoch{ 0 };
-			Strength                  strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
-			GroundElement::Element    element{};                    // a ground spell's element, by its hazard's model: [Ground Effects]
-			float                     base{ 0.0f };                 // the fade RE::Light last gave it
-			float                     peak{ 0.0f };                 // the most it gave: held while Dynamic Lighting is off, if it flickers
-			float                     rlPhase{ -1.0f };             // RE::Light's flicker phase (the point light's constAttenuation) last frame
-			bool                      flickers{ false };            // RE::Light moved that phase: a flickering config, not a one-shot fade
-			bool                      ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
-			bool                      outByUs{ false };             // culled here because its body went: it comes back if its body does
-			bool                      rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
-			float                     written{ -1.0f };             // the fade we last wrote
-			float                     baseRadius{ 0.0f };           // the reach RE::Light last gave it
-			float                     wroteRadius{ -1.0f };
-			float                     baseCutoff{ -1.0f };  // the cutoff RE::Light (or its editor) last gave it
-			float                     wroteCutoff{ -2.0f };
-			std::array<float, 3>      phase{};
-			RE::NiColor               baseDiffuse{};  // the color RE::Light (or the hand light) last gave it
-			RE::NiColor               wroteDiffuse{ -1.0f, -1.0f, -1.0f };
+			const HandFx*              fx{ nullptr };
+			Pulse::Kind                kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
+			std::optional<RE::NiColor> tint;
+			const RE::TESBoundObject*  from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
+			std::uint32_t              tintEpoch{ 0 };
+			Strength                   strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
+			GroundElement::Element     element{};                    // a ground spell's element, by its hazard's model: [Ground Effects]
+			float                      base{ 0.0f };                 // the fade RE::Light last gave it
+			float                      peak{ 0.0f };                 // the most it gave: held while Dynamic Lighting is off, if it flickers
+			float                      rlPhase{ -1.0f };             // RE::Light's flicker phase (the point light's constAttenuation) last frame
+			bool                       flickers{ false };            // RE::Light moved that phase: a flickering config, not a one-shot fade
+			bool                       ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
+			bool                       outByUs{ false };             // culled here because its body went: it comes back if its body does
+			bool                       rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
+			float                      written{ -1.0f };             // the fade we last wrote
+			float                      baseRadius{ 0.0f };           // the reach RE::Light last gave it
+			float                      wroteRadius{ -1.0f };
+			float                      baseCutoff{ -1.0f };  // the cutoff RE::Light (or its editor) last gave it
+			float                      wroteCutoff{ -2.0f };
+			std::array<float, 3>       phase{};
+			RE::NiColor                baseDiffuse{};  // the color RE::Light (or the hand light) last gave it
+			RE::NiColor                wroteDiffuse{ -1.0f, -1.0f, -1.0f };
 		};
 
 		[[nodiscard]] bool SameColor(const RE::NiColor& a, const RE::NiColor& b) noexcept

@@ -233,7 +233,10 @@ namespace Plugin
 		void WriteSettingsFile()
 		{
 			if (gUnread) {
-				SKSE::log::warn("settings: not saved - {} was not read whole this session", kPath);
+				static std::atomic_bool told{ false };
+				if (!told.exchange(true)) {
+					SKSE::log::warn("settings: not saved this session - {} was not read whole", kPath);
+				}
 				return;
 			}
 			std::ostringstream text;
@@ -269,14 +272,21 @@ namespace Plugin
 		}
 	}
 
+	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+
 	void LoadSettings(bool a_log)
 	{
 		gOtherSwitches.clear();
-		// a file that is there and could not be read whole keeps the defaults for this session and is never written over
+		// a file that is there and could not be read whole keeps the defaults for this session and is never written over; the 2.5-name
+		// file is never written at all, so one of those that cannot be read leaves the new file free to be made
 		const auto from = Fade::SettingsText::ReadFrom(kPath, kOldPath);
 		const auto file = SettingsFile::Whole(from);
-		if (file.Unreadable() && !gUnread.exchange(true)) {
-			SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
+		if (file.Unreadable()) {
+			static std::atomic_bool told{ false };
+			if (!told.exchange(true)) {
+				SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
+			}
+			gUnread = gUnread || from == kPath;
 		}
 		std::istringstream       in(file.text);
 		std::string              line;
@@ -344,7 +354,7 @@ namespace Plugin
 			}
 		}
 		// an unreadable file is not a file with no picks: nothing is carried over from the 2.5 install over it
-		if (!picksRead && !gUnread) {
+		if (!picksRead && !file.Unreadable()) {
 			CarryOldPicks(a_log);
 		}
 		if (!handShadowsRead) {

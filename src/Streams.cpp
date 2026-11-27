@@ -10,6 +10,7 @@
 // would double them); a beam record's other users (a lightning arrow, a shock explosion ...) wear a plain copy - the light
 // they had - made the same way, so they keep it even where RE::Light is set to switch off game lights it has no config for.
 
+#include "Fade.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -215,7 +216,9 @@ namespace Plugin
 					if (it->second) {
 						gPlain.insert(it->second);
 					} else {
+						// no harmless way round a copy that cannot be made: the record stays, and RE::Light's config of ours lights it
 						++failed;
+						SKSE::log::warn("[STREAM-CREATURE] {} | no plain copy of its light could be made: our raised light shows on it", Fade::Label(a_proj));
 					}
 				}
 				if (!it->second) {

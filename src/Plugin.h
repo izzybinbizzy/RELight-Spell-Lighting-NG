@@ -162,7 +162,7 @@ namespace Plugin
 	[[nodiscard]] bool                                  OptionLit(std::size_t a_option);                      // its switch is on, and Weapon lights if it is a weapon's
 	[[nodiscard]] bool                                  CreatureProjectile(const RE::TESForm* a_base);        // Creatures' alone: no row or raised light of ours
 	[[nodiscard]] const Stream*                         StreamOf(const RE::TESForm* a_base);                  // nullptr unless it is one of our streams
-	[[nodiscard]] const RE::NiColor*                    TintOf(const RE::TESForm* a_base);                    // an art pick's color, or nullptr
+	[[nodiscard]] std::optional<RE::NiColor>            TintOf(const RE::TESForm* a_base);                    // an art pick's color, by value
 	[[nodiscard]] const RE::NiColor*                    HandColorOf(const RE::TESForm* a_base);               // game art: its element's hand color
 	[[nodiscard]] std::string                           MeshKey(std::string_view a_path);
 	[[nodiscard]] std::string                           PathKey(std::string_view a_path);
@@ -230,6 +230,7 @@ namespace Plugin
 
 	// ------------------------------------------------------------------ Settings.cpp: the settings file
 	void                                     LoadSettings(bool a_log = true);  // a_log false: the quiet early read before the data (main.cpp)
+	[[nodiscard]] bool                       SettingsUnread() noexcept;        // the settings file is there and was not read whole: nothing saved this session
 	void                                     SaveSettings();
 	[[nodiscard]] int                        BrightnessPercent();
 	void                                     SetBrightnessPercent(int a_percent);
@@ -391,6 +392,8 @@ namespace Plugin
 	};
 	void                      SetRowRecipes(std::unordered_map<RE::FormID, RowRecipe>&& a_recipes);  // once, data load (Streams.cpp)
 	void                      QueueRow(RE::TESObjectREFR* a_ref);                                    // main thread: a projectile's 3D loaded - its row is hung next frame
+	void                      SaveLoading(bool a_loading) noexcept;                                  // true at kPreLoadGame, false at the post-load / new game (Hooks.cpp)
+	[[nodiscard]] bool        SaveLoadingNow() noexcept;                                             // between a save's pre-load and post-load: no row queued
 	void                      UpdateRows();                                                          // every frame, main thread (the player update)
 	void                      DropRows();                                                            // a game loads: the projectiles they hang on are the old game's
 	[[nodiscard]] bool        IsRowLight(const RE::NiLight* a_light);                                // one of Rows.cpp's lights (any pass that walks the scene skips it)

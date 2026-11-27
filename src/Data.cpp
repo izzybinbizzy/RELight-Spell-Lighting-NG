@@ -761,23 +761,21 @@ namespace Plugin
 		return a_base && !CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner) ? ElementHandColor(a_base, KeyOf(a_base)) : nullptr;
 	}
 
-	const RE::NiColor* TintOf(const RE::TESForm* a_base)
+	std::optional<RE::NiColor> TintOf(const RE::TESForm* a_base)
 	{
 		// Radiant Bow's Sky Rune flames and Hallowed Bolt burst wear its Sky impact pick (RadiantBowColors.cpp), ahead of the cache:
-		// the pick changes in its MCM, not with ours. One slot per kind outlives the call, as every answer here does
+		// the pick changes in its MCM, not with ours. Handed out by value, so no thread or later ask overwrites a kept color
 		if (a_base && (a_base->Is(RE::FormType::Hazard) || a_base->Is(RE::FormType::Explosion))) {
 			const auto* model = a_base->As<RE::TESModel>();
 			const bool  hazard = a_base->Is(RE::FormType::Hazard);
 			if (const auto pick = model ? RadiantBowSkyColor(model->GetModel() ? model->GetModel() : "", hazard) : std::nullopt) {
-				static RE::NiColor hazardPick, burstPick;
-				auto&              slot = hazard ? hazardPick : burstPick;
-				slot = *pick;
-				return &slot;
+				return pick;
 			}
 		}
 		if (!a_base || (gMeshTints.empty() && gBaseTints.empty() && gHands.empty()) || CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner)) {
-			return nullptr;
+			return std::nullopt;
 		}
+		const auto byValue = [](const RE::NiColor* a_color) { return a_color ? std::optional{ *a_color } : std::nullopt; };
 		const auto work = [&]() -> const RE::NiColor* {
 			const auto key = KeyOf(a_base);
 			if (const auto* hand = ElementHandColor(a_base, key)) {
@@ -808,19 +806,19 @@ namespace Plugin
 		// cached as Cached does, with the epoch: an answer worked out while a pick changed is read again on the next ask
 		const auto id = a_base->GetFormID();
 		if ((id >> 24) == 0xFF) {
-			return work();
+			return byValue(work());
 		}
 		const auto epoch = TintEpoch();
 		{
 			std::lock_guard l{ gCacheLock };
 			if (const auto it = gTintCache.find(id); it != gTintCache.end() && it->second.first == epoch) {
-				return it->second.second;
+				return byValue(it->second.second);
 			}
 		}
 		const auto*     value = work();
 		std::lock_guard l{ gCacheLock };
 		gTintCache.insert_or_assign(id, std::pair{ epoch, value });
-		return value;
+		return byValue(value);
 	}
 
 	bool PickActive(int a_group, int a_choice) { return a_group < 0 || ArtPick(a_group) == a_choice; }

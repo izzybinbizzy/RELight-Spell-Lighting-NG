@@ -42,8 +42,8 @@ namespace Plugin
 			RE::NiPointer<RE::TESObjectREFR>        ref;
 			const RowRecipe*                        recipe{ nullptr };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			const RE::NiColor*                      tint{ nullptr };  // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
-			std::uint32_t                           tintEpoch{ 0 };   // an art pick changed in the menu: the tint is read again
+			std::optional<RE::NiColor>              tint;            // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
+			std::uint32_t                           tintEpoch{ 0 };  // an art pick changed in the menu: the tint is read again
 		};
 		std::unordered_map<const RE::NiAVObject*, Live> gLive;  // main thread
 		std::size_t                                     gLights = 0;
@@ -481,7 +481,7 @@ namespace Plugin
 				BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec.reach, kRowHeight);
 				if (live.tintEpoch != epoch) {
 					const auto* base = live.ref ? live.ref->GetBaseObject() : nullptr;
-					live.tint = base ? TintOf(base) : nullptr;
+					live.tint = base ? TintOf(base) : std::nullopt;
 					live.tintEpoch = epoch;
 				}
 				// no tint of its own: the shared copy's color now, which a menu pick may have changed (RecolorStreamLights)
@@ -544,7 +544,8 @@ namespace Plugin
 
 	void QueueRow(RE::TESObjectREFR* a_ref)
 	{
-		auto* base = a_ref && gReady.load(std::memory_order_acquire) ? a_ref->GetBaseObject() : nullptr;
+		// the old world's loads still finishing after the pre-load queue nothing: no projectile of it is held past the load
+		auto* base = a_ref && gReady.load(std::memory_order_acquire) && !SaveLoadingNow() ? a_ref->GetBaseObject() : nullptr;
 		if (!base || !gRecipes.contains(base->GetFormID())) {
 			return;
 		}

@@ -501,8 +501,11 @@ namespace Plugin
 			gPresets.clear();
 			const auto from = Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath);
 			const auto file = SettingsFile::Whole(from);
-			if (file.Unreadable() && !gPresetsUnread.exchange(true)) {
+			// the 2.5-name file is never written: only the new one held unread keeps this session's presets from being saved
+			if (file.Unreadable() && from == kPresetsPath && !gPresetsUnread.exchange(true)) {
 				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is", from, file.why);
+			} else if (file.Unreadable()) {
+				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
 			}
 			std::istringstream in(file.text);
 			std::string        line;
@@ -543,7 +546,10 @@ namespace Plugin
 		void WritePresetsFile(const std::string& a_all)
 		{
 			if (gPresetsUnread) {
-				SKSE::log::warn("presets: not saved - {} was not read whole this session", kPresetsPath);
+				static std::atomic_bool told{ false };
+				if (!told.exchange(true)) {
+					SKSE::log::warn("presets: not saved this session - {} was not read whole", kPresetsPath);
+				}
 				return;
 			}
 			std::error_code ec;
@@ -642,9 +648,18 @@ namespace Plugin
 		}
 
 		// Illuminated's Lights page; the lighting is found, never picked, and the art picks are on the Choose Your Own Color page
+		// a settings file held unread: a change works this session and is not saved, and the player is told so on each page as in the log
+		void DrawUnreadNotice()
+		{
+			if (SettingsUnread() || gPresetsUnread || Fade::FilesUnread()) {
+				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
+			}
+		}
+
 		void __stdcall RenderLights()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			GlowHeading("Version", Icon::kBulb);
 			DrawVersion();
 #ifdef FADE_DEBUG_PAGE
@@ -843,6 +858,7 @@ namespace Plugin
 		{
 			{
 				const GlowStyle style;
+				DrawUnreadNotice();
 				DrawArtPicks();
 				GlowHeading("Spells Without a Patch", Icon::kBulb);
 				bool autoOn = AutoLightsOn();
@@ -866,6 +882,7 @@ namespace Plugin
 		void __stdcall RenderPerformance()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			GlowHeading("Performance", Icon::kBulb);
 			const std::vector<const char*> kQuality{ T("Quality"), T("Performance") };
 			const std::vector<const char*> kQualityTips{ T("Every light on; Hand lights for still picks whose hands carry one."),
@@ -904,6 +921,7 @@ namespace Plugin
 		void __stdcall RenderConfigs()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			if (!WeaponLightsOn()) {
 				MenuStyle::Status(false, T("Weapon lights is off on the Lights page, so weapon lights here are out."));
 			}
@@ -927,6 +945,7 @@ namespace Plugin
 		void __stdcall RenderPraedys()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			if (!WeaponLightsOn()) {
 				MenuStyle::Status(false, T("Weapon lights is off on the Lights page, so every light here is out."));
 			}
