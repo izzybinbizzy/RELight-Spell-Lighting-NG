@@ -647,7 +647,6 @@ namespace Plugin
 			}
 		}
 
-		// Illuminated's Lights page; the lighting is found, never picked, and the art picks are on the Choose Your Own Color page
 		// a settings file held unread: a change works this session and is not saved, and the player is told so on each page as in the log
 		void DrawUnreadNotice()
 		{
@@ -656,6 +655,7 @@ namespace Plugin
 			}
 		}
 
+		// Illuminated's Lights page; the lighting is found, never picked, and the art picks are on the Choose Your Own Color page
 		void __stdcall RenderLights()
 		{
 			const GlowStyle style;

@@ -941,6 +941,7 @@ namespace
 		ArtInit<RE::ModelReferenceEffect>::Install();
 		ArtDetach<RE::ShaderReferenceEffect>::Install();
 		ArtDetach<RE::ModelReferenceEffect>::Install();
+		Fade::ShaderDetachHooked();  // the fading module keeps a glow by address only once every shader effect's end passes our hook
 		CellAnimations::Install();
 		SKSE::log::info(
 			"projectile, explosion and hazard loads, the player update, effect updates and cell animations hooked after every "
