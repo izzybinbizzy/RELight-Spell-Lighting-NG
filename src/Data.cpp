@@ -33,6 +33,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "CreatureBases.h"
+#include "CreatureSpells.h"
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 
@@ -490,6 +491,10 @@ namespace Plugin
 			SKSE::log::info("data: {} base form(s) Creatures lights through RE::Light are left to it ({} file(s) read, {} did not)",
 				gCreatureBases.size(), files, bad);
 		}
+
+		// every projectile only creatures' spells fire (the Spriggan Matron's swarm sprays): no row of ours, Creatures installed or not.
+		// Filled once at data load, read only after
+		std::unordered_set<const RE::BGSProjectile*> gCreatureProjectiles;
 	}
 
 	void LoadData()
@@ -548,6 +553,12 @@ namespace Plugin
 			}
 		}
 		ReadCreatureBases();
+		gCreatureProjectiles = CreatureSpells::CreatureOnlyProjectiles(CreatureSpells::CreatureOnlyEffects());
+		SKSE::log::info("data: {} projectile(s) only creatures' spells fire are left to Creatures (no row of ours)", gCreatureProjectiles.size());
+		// each one named, so the derived set can be read against the old named list before that list goes
+		for (const auto* projectile : gCreatureProjectiles) {
+			SKSE::log::info("[STREAM-CREATURE] {}", EditorIdOf(projectile));
+		}
 		gKeysLongestFirst = LongestFirst(gMeshOwner);
 		FindShaderOwners();
 		gStreamKeysLongestFirst = LongestFirst(gStreams);
@@ -628,7 +639,9 @@ namespace Plugin
 			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
 			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 		return Cached(gStreamCache, a_base, [&]() -> const Stream* {
-			if (std::ranges::find(kCreatureProjectiles, Lower(EditorIdOf(a_base))) != kCreatureProjectiles.end()) {
+			const auto* projectile = a_base->As<RE::BGSProjectile>();
+			if (std::ranges::find(kCreatureProjectiles, Lower(EditorIdOf(a_base))) != kCreatureProjectiles.end() ||
+				(projectile && gCreatureProjectiles.contains(projectile))) {
 				return nullptr;
 			}
 			const auto key = KeyOf(a_base);
