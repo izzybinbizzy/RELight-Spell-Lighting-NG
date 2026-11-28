@@ -49,7 +49,7 @@ namespace Plugin
 		std::size_t                                     gLights = 0;
 		std::size_t                                     gMade = 0;
 		std::mutex                                      gQueueLock;
-		std::vector<RE::NiPointer<RE::TESObjectREFR>>   gQueue;               // what a loader thread loaded, for the next frame (under gQueueLock)
+		std::vector<RE::FormID>                         gQueue;               // projectiles loaded this frame, by form id, for the next (under gQueueLock)
 		std::atomic<bool>                               gRowsAwake{ false };  // set under gQueueLock, so a load is never missed as the pass goes to sleep
 		// a projectile whose row a switch took off while it still flies (Performance, All lights off, its option, the light
 		// cap): hung again when the rows come back, or a held stream stays bare until the next cast (main thread)
@@ -544,13 +544,14 @@ namespace Plugin
 
 	void QueueRow(RE::TESObjectREFR* a_ref)
 	{
-		// the old world's loads still finishing after the pre-load queue nothing: no projectile of it is held past the load
-		auto* base = a_ref && gReady.load(std::memory_order_acquire) && !SaveLoadingNow() ? a_ref->GetBaseObject() : nullptr;
+		auto* base = a_ref && gReady.load(std::memory_order_acquire) ? a_ref->GetBaseObject() : nullptr;
 		if (!base || !gRecipes.contains(base->GetFormID())) {
 			return;
 		}
+		// by its form id: no note of ours keeps a projectile alive, and the next frame looks it up as it is then (released, or of a
+		// world a save load replaced: nothing, or the live projectile that took its id, judged like any other)
 		std::lock_guard l{ gQueueLock };
-		gQueue.emplace_back(a_ref);  // held by its refcount; no handle made on a loader thread
+		gQueue.push_back(a_ref->GetFormID());
 		gRowsAwake.store(true, std::memory_order_relaxed);
 	}
 
@@ -562,12 +563,23 @@ namespace Plugin
 		}
 		const LightKit::Cost::Pass pass{ 9, "rows" };
 		auto*                      scene = LightKit::Scene();
-		// main thread; swapped with the queue, so neither list's storage is made again each frame
-		static std::vector<RE::NiPointer<RE::TESObjectREFR>> queued;
-		queued.clear();
+		// main thread; swapped with the queue, so neither list's storage is made again each frame. Each id is looked up now: only a live
+		// projectile whose base still wears a row and whose 3D is in the world is held, for this frame
+		static std::vector<RE::FormID> ids;
+		ids.clear();
 		{
 			std::lock_guard l{ gQueueLock };
-			queued.swap(gQueue);
+			ids.swap(gQueue);
+		}
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> queued;
+		queued.reserve(ids.size());
+		for (const auto id : ids) {
+			RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(id));
+			const auto*                      base = ref ? ref->GetBaseObject() : nullptr;
+			const auto*                      root = base && gRecipes.contains(base->GetFormID()) ? ref->Get3D() : nullptr;
+			if (root && root->parent) {
+				queued.push_back(std::move(ref));
+			}
 		}
 		// a cone's cloud light is the spell's one light: hung on Performance too (CloudOn), never parked - tried again while it waits
 		std::erase_if(queued, [](const auto& a_ref) {
