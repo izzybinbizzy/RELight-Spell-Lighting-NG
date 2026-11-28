@@ -218,13 +218,11 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
-			Plugin::SaveLoading(true);  // before the drop: a light or row the old world makes from here on is not noted
 			ForgetOldGame();
 			LightKit::Cost::Reset();  // the worst times start again with each game
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 		case SKSE::MessagingInterface::kNewGame:
-			Plugin::SaveLoading(false);
 			if (a_msg->type == SKSE::MessagingInterface::kNewGame) {
 				ForgetOldGame();
 			}

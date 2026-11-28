@@ -52,10 +52,29 @@ namespace
 	// pointers: Keep.cpp holds each light, and ForgetSpellLights drops it here before it is freed
 	std::unordered_set<RE::NiLight*> gMagicLights;
 
-	// a save's pre-load moves the session on: a spell-light task queued in the old world notes nothing after it, and from the pre-load to
-	// the post-load the old world's loads still finishing queue no row
-	std::atomic<std::uint32_t> gLoadSession{ 0 };
-	std::atomic<bool>          gSaveLoading{ false };
+	// the light a spell-light hook made, found again on the main thread under the reference it was made for (by its form id), from the
+	// node it was hung at (by name) - so no task of ours holds a light or a caster: one the game let go before the task ran, or of a
+	// world a save load replaced, is simply not there (the audit's RL8, his rule 1b). Both views of an actor are looked at
+	[[nodiscard]] RE::NiPointer<RE::NiLight> FindMadeLight(RE::FormID a_owner, const std::string& a_node, const RE::NiLight* a_made)
+	{
+		auto*                      ref = a_owner ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_owner) : nullptr;
+		RE::NiPointer<RE::NiLight> found;
+		for (const bool firstPerson : { false, true }) {
+			auto* root = ref && !found ? ref->Get3D(firstPerson) : nullptr;
+			auto* from = root && !a_node.empty() ? root->GetObjectByName(RE::BSFixedString(a_node.c_str())) : nullptr;
+			if (!root) {
+				continue;
+			}
+			RE::BSVisit::TraverseScenegraphLights(from ? from : root, [&](RE::NiPointLight* a_light) {
+				if (a_light != a_made) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				found.reset(a_light);
+				return RE::BSVisit::BSVisitControl::kStop;
+			});
+		}
+		return found;
+	}
 
 	// "Hand lights for - Everyone nearby": every other caster's casting light, its caster, and whether it is kept out now - out
 	// while the caster is far, back when near, out again when far (Illuminated's ApplyHandBudget). Main thread only; plain
@@ -447,15 +466,21 @@ namespace
 						std::lock_guard lock(gBudgetPendingLock);
 						gBudgetPending.insert(made);
 					}
-					// the caster held by its refcount: its hand's spell (and so its nature kind) is read on the main thread
-					tasks->AddTask([light = RE::NiPointer<RE::NiLight>(made), key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
-									   caster = RE::NiPointer<RE::TESObjectREFR>(hand ? a_ref : nullptr), left, herShadow,
-									   session = gLoadSession.load(std::memory_order_relaxed)]() {
+					// nothing held: the light's address, its owner's form id and the name of the node it hangs at; the main thread finds it
+					// again under that owner (FindMadeLight) and reads the hand's spell (its nature kind) off the caster it looks up
+					const RE::FormID  owner = a_ref ? a_ref->GetFormID() : 0;
+					const std::string node = a_node && a_node->name.c_str() ? a_node->name.c_str() : "";
+					RE::NiLight* const address = made;  // an address only: never read through until FindMadeLight finds it live
+					tasks->AddTask([address, owner, node, key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
+									   isHand = hand != nullptr, left, herShadow]() {
+						RE::NiPointer<RE::NiLight> light;
 						LightKit::Guarded("spell light task", [&]() {
-							if (session != gLoadSession.load(std::memory_order_relaxed)) {
-								return;  // an old world's light: the pre-load let every one of them go
+							light = FindMadeLight(owner, node, address);
+							if (!light) {
+								return;  // the game let it go before this task ran (or its world went with a save load): nothing to note
 							}
-							const int nature = caster ? Plugin::NatureOfHand(caster->As<RE::Actor>(), left) : -1;
+							auto*     caster = isHand ? RE::TESForm::LookupByID<RE::Actor>(owner) : nullptr;
+							const int nature = caster ? Plugin::NatureOfHand(caster, left) : -1;
 							NoteMagicLight(light, key, ours, key.empty() ? Pulse::Kind::kNone : kind, dressed, nature);
 							if (budgetCaster != 0 && gMagicLights.contains(light.get())) {
 								gBudgetLights[light.get()] = { budgetCaster, distant };
@@ -464,10 +489,10 @@ namespace
 						LightKit::Guarded("spell light pending", [&]() {
 							if (pending) {
 								std::lock_guard lock(gBudgetPendingLock);
-								gBudgetPending.erase(light.get());
+								gBudgetPending.erase(address);
 							}
 							// her shadow twin joins the pairing only once it is kept; one let go before this task is never named
-							if (herShadow && gMagicLights.contains(light.get())) {
+							if (herShadow && light && gMagicLights.contains(light.get())) {
 								std::lock_guard lock(gHerShadowLock);
 								gHerShadows.insert(light.get());
 								gHerShadowsAny.store(true, std::memory_order_relaxed);
@@ -957,16 +982,6 @@ namespace Plugin
 		gMainThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);  // data load runs on the main thread
 		InstallLoadHooks();
 	}
-
-	void SaveLoading(bool a_loading) noexcept
-	{
-		if (a_loading) {
-			gLoadSession.fetch_add(1, std::memory_order_relaxed);
-		}
-		gSaveLoading.store(a_loading, std::memory_order_relaxed);
-	}
-
-	bool SaveLoadingNow() noexcept { return gSaveLoading.load(std::memory_order_relaxed); }
 
 	std::array<std::uint32_t, 12> MagicLoadWays()
 	{

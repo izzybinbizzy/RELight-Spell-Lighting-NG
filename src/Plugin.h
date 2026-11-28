@@ -392,8 +392,6 @@ namespace Plugin
 	};
 	void                      SetRowRecipes(std::unordered_map<RE::FormID, RowRecipe>&& a_recipes);  // once, data load (Streams.cpp)
 	void                      QueueRow(RE::TESObjectREFR* a_ref);                                    // main thread: a projectile's 3D loaded - its row is hung next frame
-	void                      SaveLoading(bool a_loading) noexcept;                                  // true at kPreLoadGame, false at the post-load / new game (Hooks.cpp)
-	[[nodiscard]] bool        SaveLoadingNow() noexcept;                                             // between a save's pre-load and post-load: no row queued
 	void                      UpdateRows();                                                          // every frame, main thread (the player update)
 	void                      DropRows();                                                            // a game loads: the projectiles they hang on are the old game's
 	[[nodiscard]] bool        IsRowLight(const RE::NiLight* a_light);                                // one of Rows.cpp's lights (any pass that walks the scene skips it)
