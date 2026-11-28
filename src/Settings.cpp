@@ -38,6 +38,7 @@
 #include "FadeSettingsText.h"
 #include "EnbShaderLights.h"
 #include "Plugin.h"
+#include "EffectElements.h"
 #include "NatureKind.h"
 #include "SettingsFile.h"
 #include "StrangeRunes.h"
@@ -545,10 +546,11 @@ namespace Plugin
 	{
 		const auto* model = a_form ? a_form->As<RE::TESModel>() : nullptr;
 		const char* path = model ? model->GetModel() : nullptr;
-		return path ? NatureKind::IndexOf(NatureKind::KindOf(path)) : -1;
+		return path ? NatureKind::IndexOf(NatureKind::KindFor(path, EffectElements::Of(path))) : -1;
 	}
 
-	bool NatureKindOff(std::string_view a_path) { return !NatureLightsOn(NatureKind::IndexOf(NatureKind::KindOf(a_path))); }
+	// the game's own word on the model's element first (EffectElements.h), its name only where no record says
+	bool NatureKindOff(std::string_view a_path) { return !NatureLightsOn(NatureKind::IndexOf(NatureKind::KindFor(a_path, EffectElements::Of(a_path)))); }
 
 	bool StrangeRunesHands() { return gStrangeRunes && StrangeRunes::Loaded(); }
 

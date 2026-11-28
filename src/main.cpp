@@ -51,6 +51,7 @@
 #include "BeamRow.h"
 #include "Fade.h"
 #include "FloorLightFix.h"
+#include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
 #include "RuntimeGuard.h"
@@ -114,6 +115,8 @@ namespace
 		Plugin::LoadData();
 		Plugin::LoadSettings();             // again: the option switches need the options the data made
 		Plugin::ReadLighting();             // before the hand lights: off Community Shaders they are drawn plain
+		// the element each model's own magic effects give it (keywords, else resist values): the nature switches ask it first
+		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		Plugin::RaiseStreamLights();        // 2.3: the sprays' and bolts' raised copies - before the hand lights remember each effect's own light
 		Plugin::ApplyWards("data loaded");  // before the hand lights: a silenced ward effect must not get one
 		Plugin::FindStrangeRunes();         // before the hand lights: with its switch on they step aside

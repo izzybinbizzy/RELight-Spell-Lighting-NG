@@ -20,6 +20,7 @@
 
 #include "Fade.h"
 #include "CreatureSpells.h"
+#include "EffectElements.h"
 #include "NatureKind.h"
 #include "Plugin.h"
 #include "StrangeRunes.h"
@@ -582,7 +583,7 @@ namespace Plugin
 		for (const auto* effect : spell->effects) {
 			const auto* art = effect && effect->baseEffect ? effect->baseEffect->data.castingArt : nullptr;
 			const char* path = art ? art->GetModel() : nullptr;
-			if (const int kind = path ? NatureKind::IndexOf(NatureKind::KindOf(path)) : -1; kind >= 0) {
+			if (const int kind = path ? NatureKind::IndexOf(NatureKind::KindFor(path, EffectElements::Of(path))) : -1; kind >= 0) {
 				return kind;
 			}
 		}

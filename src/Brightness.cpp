@@ -22,6 +22,7 @@
 // (NoteReachWrite), so its write is never taken for a new base here and the two never compound. Lock order: the fading
 // module's lock, then gSeenLock.
 
+#include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
 
@@ -181,11 +182,13 @@ namespace Plugin
 			return IsSprayProjectileLight(a_base) ? Strength::kStreams : Strength::kNone;
 		}
 
-		// a hazard's element, read off its model's name (GroundElement.h); any other object is other
+		// a hazard's element: the game's own records' word first (EffectElements.h), its model's name where none says; any other object
+		// is other
 		[[nodiscard]] GroundElement::Element ElementOfBase(const RE::TESBoundObject* a_base)
 		{
 			const auto* hazard = a_base ? a_base->As<RE::BGSHazard>() : nullptr;
-			return hazard && hazard->GetModel() ? GroundElement::Of(hazard->GetModel()) : GroundElement::Element::kOther;
+			const char* model = hazard ? hazard->GetModel() : nullptr;
+			return model ? GroundElement::OfRecorded(model, EffectElements::Of(model)) : GroundElement::Element::kOther;
 		}
 
 		// RE::Light names every light it makes from a config "RL" + the node it hung it on. An enchantment light hangs on
