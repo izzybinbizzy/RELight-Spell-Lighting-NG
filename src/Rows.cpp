@@ -576,8 +576,12 @@ namespace Plugin
 		for (const auto id : ids) {
 			RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(id));
 			const auto*                      base = ref ? ref->GetBaseObject() : nullptr;
-			const auto*                      root = base && gRecipes.contains(base->GetFormID()) ? ref->Get3D() : nullptr;
-			if (root && root->parent) {
+			if (!base || !gRecipes.contains(base->GetFormID())) {
+				continue;
+			}
+			// a cone goes to its cloud's wait even before its 3D is in the world (gCloudWait tries it again); the rest need it there now
+			const auto* root = ref->Get3D();
+			if (CloudRecipe(ref.get()) || (root && root->parent)) {
 				queued.push_back(std::move(ref));
 			}
 		}

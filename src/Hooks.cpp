@@ -59,19 +59,27 @@ namespace
 	{
 		auto*                      ref = a_owner ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_owner) : nullptr;
 		RE::NiPointer<RE::NiLight> found;
-		for (const bool firstPerson : { false, true }) {
-			auto* root = ref && !found ? ref->Get3D(firstPerson) : nullptr;
-			auto* from = root && !a_node.empty() ? root->GetObjectByName(RE::BSFixedString(a_node.c_str())) : nullptr;
-			if (!root) {
-				continue;
-			}
-			RE::BSVisit::TraverseScenegraphLights(from ? from : root, [&](RE::NiPointLight* a_light) {
+		const auto                 search = [&](RE::NiAVObject* a_from) {
+			RE::BSVisit::TraverseScenegraphLights(a_from, [&](RE::NiPointLight* a_light) {
 				if (a_light != a_made) {
 					return RE::BSVisit::BSVisitControl::kContinue;
 				}
 				found.reset(a_light);
 				return RE::BSVisit::BSVisitControl::kStop;
 			});
+		};
+		for (const bool firstPerson : { false, true }) {
+			auto* root = ref && !found ? ref->Get3D(firstPerson) : nullptr;
+			if (!root) {
+				continue;
+			}
+			// the named node first; a name two nodes share (each hand art's AttachLight) can lead to the other one, so then the whole tree
+			if (auto* from = !a_node.empty() ? root->GetObjectByName(RE::BSFixedString(a_node.c_str())) : nullptr) {
+				search(from);
+			}
+			if (!found) {
+				search(root);
+			}
 		}
 		return found;
 	}
@@ -398,6 +406,113 @@ namespace
 		gPromotedBetween.assign(between.begin(), between.end());
 	}
 
+	// what the spell-light hook knew about a light it made: an address and ids only, never a held object
+	struct MadeNote
+	{
+		RE::NiLight*    address{ nullptr };
+		RE::FormID      owner{ 0 };
+		std::string     node;
+		std::string     key;
+		bool            ours{ false };
+		RE::FormID      budgetCaster{ 0 };
+		bool            distant{ false };
+		Pulse::Kind     kind{ Pulse::Kind::kNone };
+		Plugin::Dressed dressed{};
+		bool            pending{ false };
+		bool            isHand{ false };
+		bool            left{ false };
+		bool            herShadow{ false };
+	};
+
+	// a light made before its owner's 3D was stored (a background load: the hook ran on a loader thread), waiting for that store,
+	// which TakeMagicLoads sees. Main thread; at most kMadeWaiting, the oldest let go first
+	std::vector<MadeNote> gMadeWaiting;
+	constexpr std::size_t kMadeWaiting = 64;
+
+	// its hold on the light budget ends: taken, or let go unfound
+	void EndPending(const MadeNote& a_note)
+	{
+		if (a_note.pending) {
+			std::lock_guard lock(gBudgetPendingLock);
+			gBudgetPending.erase(a_note.address);
+		}
+	}
+
+	// main thread: the light found under its owner and noted - its budget and, once Keep.cpp holds it, her shadow twin's pairing;
+	// false while it is not there
+	bool TakeMadeLight(const MadeNote& a_note)
+	{
+		RE::NiPointer<RE::NiLight> light;
+		LightKit::Guarded("spell light task", [&]() {
+			light = FindMadeLight(a_note.owner, a_note.node, a_note.address);
+			if (!light) {
+				return;
+			}
+			auto*     caster = a_note.isHand ? RE::TESForm::LookupByID<RE::Actor>(a_note.owner) : nullptr;
+			const int nature = caster ? Plugin::NatureOfHand(caster, a_note.left) : -1;
+			NoteMagicLight(light, a_note.key, a_note.ours, a_note.key.empty() ? Pulse::Kind::kNone : a_note.kind, a_note.dressed, nature);
+			if (a_note.budgetCaster != 0 && gMagicLights.contains(light.get())) {
+				gBudgetLights[light.get()] = { a_note.budgetCaster, a_note.distant };
+			}
+			// her shadow twin joins the pairing only once it is kept; one let go before this is never named
+			if (a_note.herShadow && gMagicLights.contains(light.get())) {
+				std::lock_guard lock(gHerShadowLock);
+				gHerShadows.insert(light.get());
+				gHerShadowsAny.store(true, std::memory_order_relaxed);
+			}
+		});
+		return light != nullptr;
+	}
+
+	// the owner is there and its 3D is not stored yet: a background load the game stores later on the main thread
+	[[nodiscard]] bool OwnerNotStored(RE::FormID a_owner)
+	{
+		auto* ref = a_owner ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_owner) : nullptr;
+		return ref && !ref->Get3D(false) && !ref->Get3D(true);
+	}
+
+	// main thread: a made light's note, taken now, kept until its owner's 3D is stored, or let go
+	void SettleMadeLight(MadeNote a_note)
+	{
+		if (TakeMadeLight(a_note)) {
+			EndPending(a_note);
+			return;
+		}
+		if (!OwnerNotStored(a_note.owner)) {
+			EndPending(a_note);  // the game let it go before this ran, or its world went with a save load: nothing to note
+			return;
+		}
+		// the place is made here, not each frame: waiting notes whose owner is gone or stored meanwhile settle first
+		std::erase_if(gMadeWaiting, [](const MadeNote& a_waiting) {
+			if (OwnerNotStored(a_waiting.owner)) {
+				return false;
+			}
+			TakeMadeLight(a_waiting);
+			EndPending(a_waiting);
+			return true;
+		});
+		if (gMadeWaiting.size() >= kMadeWaiting) {
+			EndPending(gMadeWaiting.front());
+			gMadeWaiting.erase(gMadeWaiting.begin());
+		}
+		gMadeWaiting.push_back(std::move(a_note));
+	}
+
+	// TakeMagicLoads: this owner's 3D is stored now (or never will be): its waiting notes are taken or let go
+	void SettleWaitingFor(RE::FormID a_owner, bool a_stored)
+	{
+		std::erase_if(gMadeWaiting, [a_owner, a_stored](const MadeNote& a_waiting) {
+			if (a_waiting.owner != a_owner) {
+				return false;
+			}
+			if (a_stored) {
+				TakeMadeLight(a_waiting);
+			}
+			EndPending(a_waiting);
+			return true;
+		});
+	}
+
 	// the spell-light call, at every hooked site; a_next is what that site called before us (the game's function, or another
 	// plugin's hook - RE::Light's)
 	RE::NiPointLight* MakeMagicLight(const REL::Relocation<MagicLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref,
@@ -438,7 +553,8 @@ namespace
 		// 64th light, let go of lights nothing else held - so a light could be FREED on a loader thread while the game's
 		// threads walked the scene. RE::Light's own hook keeps nothing (it marks the light and returns); ours now hands
 		// the light to the main thread (an SKSE task, Truman's route for main-thread work), where every list of ours is
-		// filled and emptied. The task holds the light until then, and lets go of it on the main thread too.
+		// filled and emptied. The task holds nothing: it finds the light again under its owner (FindMadeLight), or waits for the
+		// owner's stored 3D (TakeMagicLoads) when a background load has not stored it yet.
 		if (made) {
 			LightKit::Guarded("spell light", [&]() {
 				const bool ours = hand || Plugin::IsSprayLight(a_light) || Plugin::IsStreamObject(a_ref);
@@ -466,38 +582,24 @@ namespace
 						std::lock_guard lock(gBudgetPendingLock);
 						gBudgetPending.insert(made);
 					}
-					// nothing held: the light's address, its owner's form id and the name of the node it hangs at; the main thread finds it
-					// again under that owner (FindMadeLight) and reads the hand's spell (its nature kind) off the caster it looks up
-					const RE::FormID   owner = a_ref ? a_ref->GetFormID() : 0;
-					const std::string  node = a_node && a_node->name.c_str() ? a_node->name.c_str() : "";
-					RE::NiLight* const address = made;  // an address only: never read through until FindMadeLight finds it live
-					tasks->AddTask([address, owner, node, key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
-									   isHand = hand != nullptr, left, herShadow]() {
-						RE::NiPointer<RE::NiLight> light;
-						LightKit::Guarded("spell light task", [&]() {
-							light = FindMadeLight(owner, node, address);
-							if (!light) {
-								return;  // the game let it go before this task ran (or its world went with a save load): nothing to note
-							}
-							auto*     caster = isHand ? RE::TESForm::LookupByID<RE::Actor>(owner) : nullptr;
-							const int nature = caster ? Plugin::NatureOfHand(caster, left) : -1;
-							NoteMagicLight(light, key, ours, key.empty() ? Pulse::Kind::kNone : kind, dressed, nature);
-							if (budgetCaster != 0 && gMagicLights.contains(light.get())) {
-								gBudgetLights[light.get()] = { budgetCaster, distant };
-							}
-						});
-						LightKit::Guarded("spell light pending", [&]() {
-							if (pending) {
-								std::lock_guard lock(gBudgetPendingLock);
-								gBudgetPending.erase(address);
-							}
-							// her shadow twin joins the pairing only once it is kept; one let go before this task is never named
-							if (herShadow && light && gMagicLights.contains(light.get())) {
-								std::lock_guard lock(gHerShadowLock);
-								gHerShadows.insert(light.get());
-								gHerShadowsAny.store(true, std::memory_order_relaxed);
-							}
-						});
+					// nothing held: the light's address (never read through until FindMadeLight finds it live), its owner's form id and
+					// the name of the node it hangs at; the main thread finds it again under that owner and reads the hand's spell (its
+					// nature kind) off the caster it looks up - or waits for the owner's stored 3D (SettleMadeLight)
+					MadeNote note{ .address = made,
+						.owner = a_ref ? a_ref->GetFormID() : 0,
+						.node = a_node && a_node->name.c_str() ? a_node->name.c_str() : "",
+						.key = hand ? hand->key : std::string{},
+						.ours = ours,
+						.budgetCaster = budgetCaster,
+						.distant = distant,
+						.kind = kind,
+						.dressed = dressed,
+						.pending = pending,
+						.isHand = hand != nullptr,
+						.left = left,
+						.herShadow = herShadow };
+					tasks->AddTask([note = std::move(note)]() mutable {
+						LightKit::Guarded("spell light settle", [&]() { SettleMadeLight(std::move(note)); });
 					});
 				}
 			});
@@ -658,15 +760,20 @@ namespace
 		for (const auto& [id, kind, waited] : loads) {
 			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 			if (!ref || !StillOfKind(ref, kind)) {
+				SettleWaitingFor(id, false);
 				continue;
 			}
 			auto* root = ref->Get3D();
 			if (!root) {
 				if (waited < kStoreWaits) {
 					waiting.push_back({ id, kind, waited + 1 });
+				} else {
+					SettleWaitingFor(id, false);
 				}
 				continue;
 			}
+			// the lights its spell-light hook made before this store are noted now
+			SettleWaitingFor(id, true);
 			if (kind != LoadKind::kProjectile) {
 				// before the cull asks: a plain NiNode root (Frost's and Storms' walls) is stored with no reference on its tree
 				Plugin::NotePlainRoot(root, ref);

@@ -504,7 +504,7 @@ namespace Plugin
 			// the 2.5-name file is never written: only the new one held unread keeps this session's presets from being saved
 			if (file.Unreadable() && from == kPresetsPath && !gPresetsUnread.exchange(true)) {
 				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is", from, file.why);
-			} else if (file.Unreadable()) {
+			} else if (file.Unreadable() && from != kPresetsPath) {
 				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
 			}
 			std::istringstream in(file.text);
