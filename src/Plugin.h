@@ -29,7 +29,7 @@ namespace Plugin
 	using LightKit::Relaxed;   // a value one thread writes and another reads (LightKit.h)
 	using LightKit::SameText;  // and the one case-blind compare
 
-	// the mod's own values in the advanced settings file (his rule, Fade::Tuning; registered in main.cpp)
+	// the mod's own values in the advanced settings file (Fade::Tuning; registered in main.cpp)
 	inline std::atomic<float> gNearby{ 2800.0f };          // [Lights] NearbyDistance: Hand lights for - Everyone nearby
 	inline std::atomic<float> gVaeEffects{ 4.0f };         // [Enchanted Weapons] VAERebornEffects: VAE Reborn's swirls, a share of its own
 	inline std::atomic<float> gGroundLightsOn{ 1.0f };     // [Vanilla and ENB] GroundLights
@@ -114,8 +114,7 @@ namespace Plugin
 	void InstallLateHooks();        // data load: the 3D loads, the player update, effect updates and cell animations
 
 	// ------------------------------------------------------------------ Lighting.cpp (Illuminated's, the same tests)
-	// 🔁 HIS WORD: "relight casting light is not working ... please re add the enb and cs and vanilla versions but
-	// don't make them manually selectable, just like illuminated it will auto detect" - which lighting the game draws with,
+	// found, never picked, as Illuminated finds it - which lighting the game draws with,
 	// read once at data load: Community Shaders (its inverse square shader, Light Limit Fix's built-in one, or
 	// CommunityShaders.dll loaded - 2.2), else an ENB that is running or its settings in the game folder (2.2: never over
 	// Community Shaders), else Vanilla. Only where a light cannot work without it: the hand lights (drawn plain off Community
@@ -350,7 +349,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t EnchantOptionOf(const RE::NiLight* a_light);    // kNone unless it is an enchantment light of ours
 	[[nodiscard]] Strength    EnchantStrengthOf(const RE::NiLight* a_light);  // its strength's kind this frame (main thread)
 	// a flesh spell's light this frame where FleshFX's look wins on its shader: the hue it is drawn in (LightKit.h FleshFx),
-	// else nullptr. HIS CALL: "do the changes proposed with the dim light in its own color" (main thread)
+	// else nullptr: the dim light in the skin's own color (main thread)
 	[[nodiscard]] const RE::NiColor* FleshHueOf(const RE::NiLight* a_light);
 
 	// ------------------------------------------------------------------ Brightness.cpp: our own sliders

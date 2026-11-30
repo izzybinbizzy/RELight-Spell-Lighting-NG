@@ -191,7 +191,7 @@ namespace Plugin
 			}
 			const auto& file = read.file;
 			// an art pick's file counts only while that pick is chosen, a Dynamic Lighting file only while it is on (the installer's
-			// questions until 2.6 - his order to move them into the menu). Another pick's file still gives its colors, so a pick
+			// questions until 2.6, menu settings since). Another pick's file still gives its colors, so a pick
 			// changed in the menu recolors at once; the lights only that pick brings wait for the next start
 			const int group = DataText::PickGroup(file.option.pickGroup);
 			const int choice = group >= 0 ? DataText::PickChoice(group, file.option.pickName) : -1;

@@ -13,8 +13,8 @@
 // AUTOMATIC HAND LIGHTS (Illuminated's, ported - his "add everything from illuminated into relight"): a spell
 // whose casting art no layer lights (another mod's spell this mod has no patch for) would be dark - RE::Light switches its
 // casting light off, having no config for it. Behind the setting "Light spells this mod has no patch for" it gets a hand
-// light of ours instead, at the middle strength and reach of the tuned hand lights. Its color, in his order of 2026-10-18
-// (Illuminated's CLAUDE.md §1 - the same order there): its own casting light's, else the light of the projectile it fires,
+// light of ours instead, at the middle strength and reach of the tuned hand lights. Its color, in Illuminated's order:
+// its own casting light's, else the light of the projectile it fires,
 // else its art's (LightKit.h ArtColor), else the color most of the tuned spells of its resistance group wear (every group).
 // A spell with none of them keeps what it has: no color is guessed.
 
@@ -44,8 +44,7 @@ namespace Plugin
 
 		constexpr std::uint32_t kLighInverseSquare = LightKit::kRecordInverseSquare;  // on a LIGH record (LightKit.h)
 
-		// a hand light already lit: a menu change reaches it at once instead of on the next cast (his report:
-		// "i have to dispel the spell then re-cast")
+		// a hand light already lit: a menu change reaches it at once instead of on the next cast
 		struct Live
 		{
 			RE::NiLight* light{ nullptr };  // held in Keep.cpp; ForgetHandLights drops it here before it is freed
@@ -553,7 +552,7 @@ namespace Plugin
 			Isl::SetCutoff(a_light, a_hand.cutoff);
 			return { data.fade, data.radius.x, Isl::On(a_light) ? Isl::Cutoff(a_light) : -1.0f };
 		}
-		// ENB and Vanilla (his report: "relight casting light is not working"): the layer's light is made for
+		// ENB and Vanilla: the layer's light is made for
 		// inverse square lighting, which the game's own lighting does not draw - so it is drawn plain, as Illuminated draws
 		// its lights there (LightKit::PlainOf), with an ambient of a tenth of its color (RE::Light's rule, Truman)
 		const auto plain = a_hand.inverseSquare ? LightKit::PlainOf(a_hand.fade, a_hand.radius, a_hand.cutoff, a_hand.size) :

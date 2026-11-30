@@ -63,7 +63,7 @@ namespace
 	void LoadEverything()
 	{
 		const auto loadStarted = std::chrono::steady_clock::now();
-		// the advanced settings file's own values (his rule) - read with the fading module's, in Fade::OnDataLoaded
+		// the advanced settings file's own values - read with the fading module's, in Fade::OnDataLoaded
 		Fade::Tuning::Register("General", "NearbyDistance", 2800.0f, 300.0f, 30000.0f,
 			"How far from you other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", Plugin::gNearby);
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLights", 1.0f, 0.0f, 1.0f,

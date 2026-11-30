@@ -48,8 +48,8 @@ namespace Plugin
 	namespace
 	{
 		constexpr const char* kPath = "Data/SKSE/Plugins/RELightSpellLightingNG.ini";
-		// up to 2.5 the same file was RelightSpellAddon.ini: read while the new one is not there yet, never written (HIS ORDER
-		// 2026-10-20: "i want relight update to not affect old settings files")
+		// up to 2.5 the same file was RelightSpellAddon.ini: read while the new one is not there yet, never written, so an update
+		// leaves the old settings file as it was
 		constexpr const char* kOldPath = "Data/SKSE/Plugins/RelightSpellAddon.ini";
 		constexpr const char* kOldFolder = "Data/SKSE/Plugins/RelightSpellAddon";  // a 2.5 install's data files
 		constexpr int         kMin = 10, kMax = 200;
@@ -163,7 +163,7 @@ namespace Plugin
 		bool ApplySetting(std::string_view a_key, int a_v)
 		{
 			if (SameText(a_key, "WardColour")) {
-				a_key = "WardColor";  // the key's spelling before 2.2 (his rule: color, never colour, in a file a player reads)
+				a_key = "WardColor";  // the key's spelling before 2.2
 			}
 			for (const auto& k : kKeys) {
 				if (SameText(a_key, k.name)) {
@@ -682,7 +682,7 @@ namespace Plugin
 		}
 	}
 
-	// a preset (Menu.cpp, his word: presets kept per lighting): every [Settings] key, and every switch as "switch:<id>"
+	// a preset (Menu.cpp, presets kept per lighting): every [Settings] key, and every switch as "switch:<id>"
 	std::vector<std::pair<std::string, int>> SettingsSnapshot()
 	{
 		std::vector<std::pair<std::string, int>> out;
@@ -772,7 +772,7 @@ namespace Plugin
 		}
 	}
 
-	// his call: a pack the build split across the downloads is ONE switch - its files share a `file` line, so
+	// a pack the build split across the downloads is ONE switch - its files share a `file` line, so
 	// every option with that id turns together
 	void SetOptionOn(std::size_t a_index, bool a_on)
 	{

@@ -3,7 +3,7 @@
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
 // The wards: one dome per ward, and the color pick. Everything here steps down when DynamicWards.dll is loaded, which
-// dresses every ward itself (his call: "have the whole ward system step down if dynamic wards is present").
+// dresses every ward itself.
 //
 // ONE DOME. A ward spell's rank is the effect that accumulates Ward Power; every OTHER effect on the same spell that wears
 // the vanilla ward art draws a second dome and a second hand light - vanilla's ShieldConcSelf, Mysticism's Dummy rows,
@@ -11,11 +11,11 @@
 // Lesser Ward fires Ward - Lesser and Odin's Ward Regeneration, both on WardBodyFX). Those lose their art and their light.
 // An effect on a mod's own ward art (Better Vampires' blood ward) is never touched.
 //
-// THE COLOR (his call, "relight through skse menu"): Vanilla blue or White. The vanilla ward art forms are
+// THE COLOR: Vanilla blue or White. The vanilla ward art forms are
 // pointed at our meshes (`meshes\magic\Glow Wards\`): the dome (with 360 Ward the 360 sphere, in place of its orange), the
 // hand art and 360 Ward's hit flash. Vanilla keeps the vanilla dome and hand, and gives the 360 sphere and flash the TRUE
-// vanilla blue - `Glow Wards\Vanilla\`, the same files Illuminated uses (his answer 2026-10-13; the old `Blue\` sphere was
-// Dynamic Wards' deeper Adept Blue) and a hand in the sphere's blue beside it. With Strange Wards the hand keeps the game's own
+// vanilla blue - `Glow Wards\Vanilla\`, the same files Illuminated uses (the old `Blue\` sphere was Dynamic Wards' deeper
+// Adept Blue) and a hand in the sphere's blue beside it. With Strange Wards the hand keeps the game's own
 // art, which reads the gradient its pick ships. The hand light follows in HandLights.cpp. Nothing is saved.
 
 #include "Plugin.h"
@@ -61,7 +61,7 @@ namespace Plugin
 
 		bool DynamicWardsLoaded() { return REX::W32::GetModuleHandleA("DynamicWards.dll") != nullptr; }
 
-		// HIS REPORT (Spellbreaker - the old fix, lost in a handoff purge): a WORN ward - Spellbreaker, the Divine
+		// a WORN ward - Spellbreaker, the Divine
 		// Crusader shield, the Shield of Reman - never drives a cast ward's transitions, so the vanilla meshes sit idle: only
 		// the swirl, and the dome flashes as the ward ends. They wear copies of our dome and hand on Magic\\BeginLoopEnd.hkx
 		// (`wardgen.py warddomes`), in art forms of their own, so the cast wards keep theirs.
@@ -440,7 +440,7 @@ namespace Plugin
 			} else if (StrangeWardsLook().installed) {
 				Point(dome, nullptr);  // Strange Wards' own dome, whatever the color pick
 			} else {
-				// his call: Vanilla blue wears OUR dome too - the vanilla look, reading our own copies of its
+				// Vanilla blue wears OUR dome too - the vanilla look, reading our own copies of its
 				// textures, so no other mod's loose textures reach it
 				Point(dome, look.dome);
 			}

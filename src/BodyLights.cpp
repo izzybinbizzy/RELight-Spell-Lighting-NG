@@ -2,9 +2,8 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
-// The body glow while casting. HIS ANSWER 2026-10-16 (checklist 16): "why did relight not get the body glow? and yes i want
-// it for relight too", then "write the code based on how you think Truman would write it ... He likes a very simplistic
-// approach." RE::Light hangs a config's light on a REFERENCE (a projectile, an explosion, a placed object) and on an
+// The body glow while casting, written in RE::Light's own plain style.
+// RE::Light hangs a config's light on a REFERENCE (a projectile, an explosion, a placed object) and on an
 // enchantment shader. Art the game hangs on an actor - a cloak, a heal, CS Light's Magic FX rows - is neither, so those
 // configs lit nothing. Here, once a frame on the main thread, every art model on an actor that a `body` line names gets that
 // line's light, hung where RE::Light hangs its enchantment light (the third-person node of the art's attach root), and it
@@ -295,7 +294,7 @@ namespace Plugin
 				const float       fade = body->fade * a_scale * t.fec;
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
-				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download (his checklist 262, "b")
+				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download
 				const bool shadow = hers && ShadowPatch() && body->key == "lightspellactorfx";
 				auto*      bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
 				if (!bs) {
@@ -425,7 +424,7 @@ namespace Plugin
 				body = BodyOf(shader->effectData);
 			}
 			// a faded-out FEC body is not seen: its light comes off and leaves the glow cap
-			// a body glow on art of a nature kind switched off is let go too (his answer 2026-11-22)
+			// a body glow on art of a nature kind switched off is let go too
 			const float fec = body ? FecBodyFade(art) : 0.0f;
 			if (!body || !OptionLit(body->option) || fec <= 0.0f || (model && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(model->artObject)))) {
 				return;

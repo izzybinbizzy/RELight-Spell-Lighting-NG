@@ -12,9 +12,7 @@
 // Lighting breathes or crackles here (Oscillate), and a light on an object an art pick recolors (`tint`) takes that
 // color. Runs in the player update after the switches and before the fading module and the ground twins.
 //
-// (Light colors and the Fire / Frost / Shock color picks were here until his order took the color variations out of the
-// menu, 2026-10-09; Light colors came back 2026-10-20 and left again 2026-10-21 - "pale and deep also need to be removed":
-// every light keeps its own color; an art pick's tint still recolors.)
+// (No Light colors or Fire / Frost / Shock color picks: every light keeps its own color; an art pick's tint still recolors.)
 // The color is remembered like the fade: what RE::Light writes is the new base, what we wrote is never taken for one.
 // A flesh spell's light where FleshFX's look wins (LightKit.h FleshFx) is drawn in FleshFX's hue at the strength of that base.
 // The fading module (Fade*.cpp, Illuminated's) scales some of the same lights by charge and magicka right after this pass
@@ -71,7 +69,7 @@ namespace Plugin
 		//   Pulse (a breathe): RE::Light's pulse - one phase advancing perSecond * dt * 5, a smooth swing of `intensity`.
 		//   Flicker (a crackle): Light Placer's stepped fade - the light JUMPS between a high and a low level, twice a cycle,
 		//   `intensity` deep. A random walk of smooth sines (RE::Light's flicker, the first version here) averaged out to about
-		// 8% and read as static (his report, measured).
+		// 8% and read as static.
 		[[nodiscard]] float Oscillate(Seen& a_s, float a_dt)
 		{
 			static std::minstd_rand                      rng{ 20260923 };
@@ -192,8 +190,7 @@ namespace Plugin
 		}
 
 		// RE::Light names every light it makes from a config "RL" + the node it hung it on. An enchantment light hangs on
-		// the actor holding the weapon, so it is found by its shader instead (Options.cpp) - his report: "the
-		// sliders don't work for enchantments"
+		// the actor holding the weapon, so it is found by its shader instead (Options.cpp), or the sliders would not reach it
 		[[nodiscard]] bool OursByObject(RE::NiLight* a_light, const RE::TESBoundObject* a_base)
 		{
 			if (IsSprayProjectileLight(a_base)) {
@@ -271,7 +268,7 @@ namespace Plugin
 			a_s.wroteDiffuse = color;
 			// the cutoff follows the same rule, so an edit in RE::Light's editor sticks: a cutoff we did not write is the
 			// new base; the reach it gives this frame's own fade is scaled by Reach, so a flickering light's reach flickers
-			// with it at every setting, as at 100 % / 100 % (his checklist 337, "flicker with reach").
+			// with it at every setting, as at 100 % / 100 %.
 			// Without Community Shaders' inverse square lighting these words are the ambient color (Plugin.h), so they are
 			// neither read nor written - as Held.cpp and Streams.cpp
 			if (!InverseSquare() || !Isl::On(a_light)) {

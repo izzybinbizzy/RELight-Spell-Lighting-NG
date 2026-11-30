@@ -901,7 +901,7 @@ namespace Plugin
 			}
 			MenuStyle::Tip(T(
 				"Which casters' hands carry a spell light. Fewer lights keep big fights smooth."));
-			// his list: "under performance add a toggle to turn off lights completely for the entire mod"
+			// one switch that turns every light of the mod off
 			bool allOff = AllLightsOff();
 			if (ImGuiMCP::Checkbox(T("All lights off"), &allOff)) {
 				SetAllLightsOff(allOff);

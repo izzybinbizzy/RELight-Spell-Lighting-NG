@@ -12,7 +12,7 @@
 //   - the reference's base form is what the data files name, by form or by mesh key (Data.cpp);
 //   - an ENCHANTMENT light is the exception: RE::Light hangs it on the weapon node of the ACTOR holding the weapon
 //     (ShaderReferenceEffect::Init, LightAttachmentHooks.cpp) and marks it `fadeAmount = 5`, so the walk up finds the
-// actor, whose base no data file names - his report: "vibrant weapons and vaer are saying 0 lit". Each
+// actor, whose base no data file names (so those options counted 0 lit). Each
 //     frame every live effect shader of ours is walked the way RE::Light attached to it, and the marked lights under
 //     its root belong to the option whose data names that shader's editor ID.
 //
@@ -282,7 +282,7 @@ namespace Plugin
 			return weapon && !weapon->IsStaff() && !weapon->IsBound() && !weapon->HasKeywordID(kDaedricArtifact);
 		}
 
-		// the five nature switches (his answer 2026-11-22): a light of ours on an object whose model is of a kind switched off goes out
+		// the five nature switches: a light of ours on an object whose model is of a kind switched off goes out
 		// like a switched-off option's - its kind read with its option (gKnown), else off its reference now; enchantment lights are no kind
 		bool NatureOut(RE::NiLight* a_light)
 		{

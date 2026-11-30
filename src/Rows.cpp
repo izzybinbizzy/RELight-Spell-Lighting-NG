@@ -2,11 +2,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
-// A row of small lights along each bolt, flame spray and cone our data lights - Illuminated's row (its StreamLights.cpp), as
-// HIS ANSWERS 2026-10-20 asked for both mods: checklist 140, "if you plain out cannot make part 1 of 140 to happen then revert
-// to this as a backup plan" (one stretched light cannot be drawn inside our mods), then "Looks good. Do the flame sprays and
-// cones in Illuminated first, then RELight", and 146 / 147 closed: "for now its the 12 or however many point lights you ended
-// up using". The projectile wears its own light at its own size (Streams.cpp); the row lights its length - lights no farther
+// A row of small lights along each bolt, flame spray and cone our data lights - Illuminated's row (its StreamLights.cpp):
+// one stretched light cannot be drawn inside our mods.
+// The projectile wears its own light at its own size (Streams.cpp); the row lights its length - lights no farther
 // apart than BeamRow::kSpacing, laid again every frame to where its art ends, where it hit something, or its range (BeamRow.h, the
 // same file as Illuminated's). Off on Performance (his Quality / Performance order of 2026-10-20), with All lights off, with
 // its option switched off. With Dynamic Lighting on the row
@@ -55,7 +53,7 @@ namespace Plugin
 		// cap): hung again when the rows come back, or a held stream stays bare until the next cast (main thread)
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> gParked;
 
-		// a cone's cloud (his checklist 235): its art leaves world-space particles along the path, so its one light hangs in the
+		// a cone's cloud: its art leaves world-space particles along the path, so its one light hangs in the
 		// node the cone hangs in - which stays when the cone's 3D goes - and is moved there every frame (main thread)
 		struct Cloud
 		{
@@ -368,7 +366,7 @@ namespace Plugin
 			const auto* proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
 			const auto  own = spell ? Fade::Items::ChoiceColor(spell->GetFormID()) : std::nullopt;
-			// a spray of a nature kind switched off wears no row either (his answer 2026-11-22)
+			// a spray of a nature kind switched off wears no row either
 			return (own && own->red <= 0.0f && own->green <= 0.0f && own->blue <= 0.0f) ||
 			       (a_ref && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(a_ref->GetBaseObject())));
 		}

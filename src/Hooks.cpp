@@ -54,7 +54,7 @@ namespace
 
 	// the light a spell-light hook made, found again on the main thread under the reference it was made for (by its form id), from the
 	// node it was hung at (by name) - so no task of ours holds a light or a caster: one the game let go before the task ran, or of a
-	// world a save load replaced, is simply not there (the audit's RL8, his rule 1b). Both views of an actor are looked at
+	// world a save load replaced, is simply not there (the audit's RL8). Both views of an actor are looked at
 	[[nodiscard]] RE::NiPointer<RE::NiLight> FindMadeLight(RE::FormID a_owner, const std::string& a_node, const RE::NiLight* a_made)
 	{
 		auto*                      ref = a_owner ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_owner) : nullptr;
