@@ -105,7 +105,7 @@ namespace Plugin
 			return static_cast<std::size_t>(it - std::ranges::begin(kPraedySections));
 		}
 
-		// The look (his ask: "a cool ui design ... not too crazy, just a subtle glowy vibe"): warm spell-light
+		// The look: warm spell-light
 		// amber on the menu's own dark - headings on a soft glow that fades to the right with a thin lit underline, gold
 		// check marks and slider grips, frames a touch warmer when hovered. Scoped to our pages, so no other mod's changes.
 		constexpr ImGuiMCP::ImVec4 kGold{ 1.0f, 0.86f, 0.55f, 1.0f };
@@ -122,7 +122,7 @@ namespace Plugin
 		}
 #endif
 
-		// his call: as Illuminated does - when CS Light is loaded, say which of its options light the same
+		// as Illuminated does - when CS Light is loaded, say which of its options light the same
 		// things a second time (the option names are CS Light's own installer's, spelling included).
 		// Looked up ONCE on the main thread when the pages are added (RegisterMenu), as Illuminated does - the menu draws on
 		// its own thread and never touches the data handler (CodeRabbit, RELight #11)
@@ -285,7 +285,7 @@ namespace Plugin
 				if (staff && !staff->needs.empty()) {
 					const std::string tip = std::string{ T(o.desc.c_str()) } + "\n" + T(std::string{ staff->needs }.c_str());
 					MenuStyle::Tip(tip.c_str());
-				} else if (!o.desc.empty()) {  // his call: a broad word on what each switch lights
+				} else if (!o.desc.empty()) {  // a broad word on what each switch lights
 					MenuStyle::Tip(T(o.desc.c_str()));
 				}
 				const auto [lit, heldOut] = counts[o.id];  // every file of a pack
@@ -479,8 +479,8 @@ namespace Plugin
 		}
 
 		// ------------------------------------------------------------------ the player's own presets, one set per lighting
-		// HIS WORD (Illuminated's list, synced): "any presets users make need to be version dependant so they can have
-		// presets per version if they switch to say, enb to community shaders mid save." Presets.ini beside the data files,
+		// a player's presets belong to the lighting they were made on, so a switch of lighting mid save keeps each set apart.
+		// Presets.ini beside the data files,
 		// a section per preset "[<lighting>|<name>]"; the menu shows the presets of the lighting found now (HandLights.cpp).
 		constexpr const char* kPresetsPath = "Data/SKSE/Plugins/RELightSpellLightingNG/Presets.ini";
 		// up to 2.5 in the RelightSpellAddon folder: read while the new one is not there yet, never written
@@ -588,7 +588,7 @@ namespace Plugin
 			tasks->AddTask([all = std::move(text).str()]() { LightKit::Guarded("presets save", [&all]() { WritePresetsFile(all); }); });
 		}
 
-		// the Version heading's one line (Illuminated's DrawVersion): the lighting found, never picked (his word)
+		// the Version heading's one line (Illuminated's DrawVersion): the lighting found, never picked
 		void DrawVersion()
 		{
 			const std::string lighting = LightingName(LightingFound());
@@ -663,13 +663,13 @@ namespace Plugin
 			GlowHeading("Version", Icon::kBulb);
 			DrawVersion();
 #ifdef FADE_DEBUG_PAGE
-			// the status card: only in the TESTING DLL (his word: "only in testing dll")
+			// the status card: only in the TESTING DLL
 			MenuStyle::Status(true, Fill3(T("%zu data file(s), %zu held weapon light(s) right now, %zu spell(s) with a hand light"), DataFiles(),
 										LiveHeldLights(), HandEffects())
 										.c_str());
 #endif
 			GlowHeading("Presets", Icon::kBulb);
-			// Illuminated's presets, the same three (his word: "remove performance preset, only subtle default and cinematic"):
+			// Illuminated's presets, the same three (Subtle, Default, Cinematic):
 			// one click sets the two sliders and the light budget (-1 leaves it as it is); Default puts back all
 			// three as the mod ships them, as its tip says. The player's own presets are kept per lighting
 			struct Preset
@@ -706,8 +706,7 @@ namespace Plugin
 			}
 			DrawUserPresets();
 
-			// 🚫🚫 no Light colors pick (Vanilla / Paler / Deeper): HIS WORDS 2026-10-21 "pale and deep also need to be removed" - the
-			// second time he took it out (CLAUDE.md)
+			// no Light colors pick (Vanilla / Paler / Deeper): every light keeps its own color
 
 			// the old installer's Dynamic Lighting question, in Illuminated's place for it (its Flicker group)
 			GlowHeading("Flicker", Icon::kBulb);
@@ -733,7 +732,7 @@ namespace Plugin
 			}
 			MenuStyle::Tip(T("A light on the casting hands, in the color of the spell. Changes reach a spell already in hand."));
 
-			// his call: "a toggle for weapon lights just like hand lights and right under it"
+			// weapon lights get a switch like hand lights, right under it
 			bool weapons = WeaponLightsOn();
 			if (ImGuiMCP::Checkbox(T("Weapon lights"), &weapons)) {
 				SetWeaponLightsOn(weapons);
@@ -772,7 +771,7 @@ namespace Plugin
 			}
 			MenuStyle::Tip(T("With both hands lit and shadows on, each hand casts its own shadow. Off: one shadow from between the hands."));
 
-			// the five nature switches (his answer 2026-11-22, Illuminated's same five): each kind of spell lit, or left unlit
+			// the five nature switches (Illuminated's same five): each kind of spell lit, or left unlit
 			const auto nature = [](int a_index, const char* a_label) {
 				bool lit = NatureLightsOn(a_index);
 				if (ImGuiMCP::Checkbox(a_label, &lit)) {
@@ -875,10 +874,7 @@ namespace Plugin
 			Fade::Items::Render();
 		}
 
-		// 🔁 HIS ORDER 2026-10-20: "I want a quality/performance setting for relight and illuminated. quality has all features turned
-		// on. performance has features that you decide have a lot of lights turned off. i want this added to performance, and
-		// performance added to its own main menu as the last menu" (was: "big fights can be called performance and be at the
-		// bottom of lights menu")
+		// the last page: Quality has every feature on, Performance turns off the features that make the most lights
 		void __stdcall RenderPerformance()
 		{
 			const GlowStyle style;
@@ -954,7 +950,7 @@ namespace Plugin
 		}
 
 #ifdef FADE_DEBUG_PAGE
-		// THE DIAGNOSTICS PAGE - only in the TESTING DLL (his word: "only in testing dll"; built with FADE_DEBUG_PAGE, shipped in
+		// THE DIAGNOSTICS PAGE - only in the TESTING DLL (built with FADE_DEBUG_PAGE, shipped in
 		// the PDB and Source download): what the plugin found and made, for a bug report
 		void __stdcall RenderDiagnostics()
 		{
@@ -1024,13 +1020,15 @@ namespace Plugin
 			ReadPresetsLocked();  // here on the main thread, so the menu never reads a file on its own thread
 		}
 		MenuStyle::gTheme = MenuStyle::MakeTheme(0xFFD58A);  // warm spell-light gold
-		SKSEMenuFramework::SetSection(Translation::MenuName("RELight - Spell Lighting NG"));
 		// Illuminated's order (Choose Your Own Color right below Lights, Praedy's Staves right below Configs); the fading module adds
-		// HUD and Fading after these, then RegisterMenuTail adds Performance
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Lights"), LightKit::GuardedDraw<RenderLights>);
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Choose Your Own Color"), LightKit::GuardedDraw<RenderItems>);
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Configs"), LightKit::GuardedDraw<RenderConfigs>);
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Praedy's Staves"), LightKit::GuardedDraw<RenderPraedys>);
+		// HUD and Fading after these, then RegisterMenuTail adds Performance - all on the main thread, where the names are read
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName("RELight - Spell Lighting NG"));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Lights"), LightKit::GuardedDraw<RenderLights>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Choose Your Own Color"), LightKit::GuardedDraw<RenderItems>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Configs"), LightKit::GuardedDraw<RenderConfigs>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Praedy's Staves"), LightKit::GuardedDraw<RenderPraedys>);
+		});
 		gTestWindow = SKSEMenuFramework::AddWindow(LightKit::GuardedDraw<DrawTestWindow>, false);
 		SKSE::log::info("settings pages added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}
@@ -1040,11 +1038,13 @@ namespace Plugin
 		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
 			return;
 		}
-		SKSEMenuFramework::SetSection(Translation::MenuName("RELight - Spell Lighting NG"));
 		// after the fading module's HUD and Fading
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Performance"), LightKit::GuardedDraw<RenderPerformance>);  // the last page
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName("RELight - Spell Lighting NG"));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Performance"), LightKit::GuardedDraw<RenderPerformance>);  // the last page
 #ifdef FADE_DEBUG_PAGE
-		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Diagnostics"), LightKit::GuardedDraw<RenderDiagnostics>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Diagnostics"), LightKit::GuardedDraw<RenderDiagnostics>);
 #endif
+		});
 	}
 }

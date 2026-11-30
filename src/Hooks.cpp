@@ -468,8 +468,8 @@ namespace
 					}
 					// nothing held: the light's address, its owner's form id and the name of the node it hangs at; the main thread finds it
 					// again under that owner (FindMadeLight) and reads the hand's spell (its nature kind) off the caster it looks up
-					const RE::FormID  owner = a_ref ? a_ref->GetFormID() : 0;
-					const std::string node = a_node && a_node->name.c_str() ? a_node->name.c_str() : "";
+					const RE::FormID   owner = a_ref ? a_ref->GetFormID() : 0;
+					const std::string  node = a_node && a_node->name.c_str() ? a_node->name.c_str() : "";
 					RE::NiLight* const address = made;  // an address only: never read through until FindMadeLight finds it live
 					tasks->AddTask([address, owner, node, key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
 									   isHand = hand != nullptr, left, herShadow]() {

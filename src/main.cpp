@@ -113,8 +113,8 @@ namespace
 		Plugin::LoadSettings(false);  // the art picks and Dynamic Lighting decide which data files count
 		Plugin::FixDynamicLighting();
 		Plugin::LoadData();
-		Plugin::LoadSettings();             // again: the option switches need the options the data made
-		Plugin::ReadLighting();             // before the hand lights: off Community Shaders they are drawn plain
+		Plugin::LoadSettings();  // again: the option switches need the options the data made
+		Plugin::ReadLighting();  // before the hand lights: off Community Shaders they are drawn plain
 		// the element each model's own magic effects give it (keywords, else resist values): the nature switches ask it first
 		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		Plugin::RaiseStreamLights();        // 2.3: the sprays' and bolts' raised copies - before the hand lights remember each effect's own light
@@ -162,19 +162,12 @@ namespace
 		Fade::OnGameLoading();
 	}
 
-	// with Illuminated installed too, neither mod runs and one message tells the player to remove one: the two light the same spells.
-	// Illuminated.dll below 4.0 is the Illuminated mod; the core that takes its file name is numbered from 4.0
+	// with Illuminated installed too, neither mod runs and one message tells the player to remove one: the two light the same spells
 	std::atomic<bool> gBothLightingMods{ false };
 
 	[[nodiscard]] bool IlluminatedModLoaded()
 	{
-		const auto module = GetModuleHandleA("Illuminated.dll");
-		if (!module) {
-			return false;
-		}
-		std::array<wchar_t, MAX_PATH> path{};
-		const auto                    version = GetModuleFileNameW(module, path.data(), static_cast<DWORD>(path.size())) > 0 ? REL::GetFileVersion(path.data()) : std::nullopt;
-		return !version || *version < REL::Version(4, 0, 0, 0);
+		return GetModuleHandleA("Illuminated.dll") != nullptr;
 	}
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
