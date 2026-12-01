@@ -50,6 +50,7 @@
 
 #include "BeamRow.h"
 #include "Fade.h"
+#include "FloorLightFix.h"
 #include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
@@ -251,15 +252,18 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// ONE trampoline for every call this DLL wraps, 14 bytes a 5-byte call: the spell-light sites (4 on AE, 3 on SE: the fourth
-	// is AE's alone), the cell animations and Burn'em's burn start (trampoline check.py counts them). VR writes only the three
-	// spell-light sites (no fourth, no cell animations, no burn start), so it asks for those alone
+	// is AE's alone), the cell animations, Burn'em's burn start and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call
+	// alone; trampoline check.py counts them). VR writes only the three spell-light sites, so it asks for those alone
 	const bool vr = REL::Module::IsVR();
-	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = static_cast<std::size_t>(vr ? 3 * 14 : REL::Module::IsAE() ? 6 * 14 :
-																															5 * 14) });
+	const bool ae = REL::Module::IsAE();
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = vr ? 3 * 14 : ae ? 6 * 14 + FloorLightFix::kTrampolineBytes :
+	                                                                              5 * 14 + FloorLightFix::kTrampolineBytes - 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("RELight - Spell Lighting NG", "RELight - Spell Lighting NG", "RELight - Spell Lighting NG - VR")) {
 		return true;
 	}
+	// the shared Floor Light Fix (until Engine Fixes carries it): the first of our mods to load hooks it, the rest stand down
+	FloorLightFix::Install();
 	// the spell-light hooks are installed at SKSE's post-load (OnMessage), after every plugin has loaded
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 	SKSE::log::info("RELight - Spell Lighting NG {} loaded on Skyrim {} ({}); waiting for the game's data", SKSE::GetPluginVersion().string("."), REL::Module::get().version().string("."),
