@@ -112,6 +112,7 @@ namespace Plugin
 	// ------------------------------------------------------------------ Hooks.cpp (out of main.cpp since 2.2, as Illuminated's main.cpp)
 	void InstallSpellLightHooks();  // SKSE's post-load, every plugin loaded: the spell-light call sites (ours before RE::Light's)
 	void InstallLateHooks();        // data load: the 3D loads, the player update, effect updates and cell animations
+	void DropWaitingLoads();        // a game loads, or a new one starts: the made lights and 3D loads waiting for a store are the old game's
 
 	// ------------------------------------------------------------------ Lighting.cpp (Illuminated's, the same tests)
 	// found, never picked, as Illuminated finds it - which lighting the game draws with,

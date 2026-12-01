@@ -686,6 +686,8 @@ namespace
 		LoadKind   kind{ LoadKind::kProjectile };
 		int        waited{ 0 };
 	};
+	// main thread: noted, its 3D not stored yet (TakeMagicLoads); the old game's let go at a load (DropWaitingLoads)
+	std::vector<MagicLoad> gLoadsWaiting;
 
 	// the noted kind still names this reference: a temporary reference's form id can pass to another object between two updates
 	[[nodiscard]] bool StillOfKind(RE::TESObjectREFR* a_ref, LoadKind a_kind)
@@ -722,13 +724,12 @@ namespace
 	// a switched-off option's RE::Light light may have shown for the frame between
 	void TakeMagicLoads()
 	{
-		static std::vector<MagicLoad> waiting;  // main thread: noted, its 3D not stored yet
-		if (!gMagicLoads.Armed() && waiting.empty()) {
+		if (!gMagicLoads.Armed() && gLoadsWaiting.empty()) {
 			return;
 		}
 		static std::vector<MagicLoad> loads;  // main thread; its storage kept between frames
 		loads.clear();
-		loads.swap(waiting);
+		loads.swap(gLoadsWaiting);
 		const bool lost = gMagicLoads.Drain([](std::uint64_t a_note) {
 			loads.push_back({ static_cast<RE::FormID>(a_note >> 8), static_cast<LoadKind>((a_note & 0xFF) - 1), 0 });
 		});
@@ -766,7 +767,7 @@ namespace
 			auto* root = ref->Get3D();
 			if (!root) {
 				if (waited < kStoreWaits) {
-					waiting.push_back({ id, kind, waited + 1 });
+					gLoadsWaiting.push_back({ id, kind, waited + 1 });
 				} else {
 					SettleWaitingFor(id, false);
 				}
@@ -1088,6 +1089,17 @@ namespace Plugin
 	{
 		gMainThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);  // data load runs on the main thread
 		InstallLoadHooks();
+	}
+
+	void DropWaitingLoads()
+	{
+		// what still waits for a stored 3D names the old game's forms (an id passes to new objects) and lights: each made light's
+		// hold on the light budget ends with its note, so a new light at a reused address is never held out by an old one
+		for (const auto& note : gMadeWaiting) {
+			EndPending(note);
+		}
+		gMadeWaiting.clear();
+		gLoadsWaiting.clear();
 	}
 
 	std::array<std::uint32_t, 12> MagicLoadWays()

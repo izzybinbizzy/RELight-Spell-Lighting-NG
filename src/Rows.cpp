@@ -392,9 +392,8 @@ namespace Plugin
 			const auto most = isl ? kMostPerRow : static_cast<std::size_t>(BeamRow::PlainLights());
 			const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), recipe->second.reach, kRowHeight);
 			const auto n = (std::min)(want.size(), kMostRowLights - gLights);
-			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {} };
-			live.tint = TintOf(base);
-			live.tintEpoch = TintEpoch();
+			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {}, TintOf(base),
+				TintEpoch() };
 			for (std::size_t i = 0; i < n; ++i) {
 				auto* light = LightKit::CloneLight();
 				if (!light) {

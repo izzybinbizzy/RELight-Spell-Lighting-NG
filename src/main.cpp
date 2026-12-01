@@ -159,6 +159,7 @@ namespace
 		Plugin::DropBodyLights();
 		Plugin::DropHeldLights();
 		Plugin::DropRows();
+		Plugin::DropWaitingLoads();
 		Fade::OnGameLoading();
 	}
 
@@ -208,9 +209,8 @@ namespace
 			}
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
-			if (!REL::Module::IsVR()) {      // kept SE / AE only, untested on VR
-				ShieldWardWatch::Install();  // ahead of the load work: a stop there does not cost it
-			}
+			// on VR too, as Illuminated: the graph sink's slot is the same there (CommonLib's TESObjectREFR.h base order)
+			ShieldWardWatch::Install();  // ahead of the load work: a stop there does not cost it
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:

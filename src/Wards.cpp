@@ -400,6 +400,22 @@ namespace Plugin
 			return o;
 		}
 
+		// every model string an art form wore before we pointed it elsewhere: a loader thread copying the old one while Paint swaps it
+		// must never meet a freed string, so each is kept for the session (a handful)
+		std::vector<RE::BSFixedString> gKeptModels;
+
+		void SetModelKept(RE::BGSArtObject* a_art, const char* a_model)
+		{
+			const char* now = a_art->GetModel();
+			if (now && std::string_view(now) == a_model) {
+				return;
+			}
+			if (!a_art->model.empty() && std::ranges::none_of(gKeptModels, [a_art](const RE::BSFixedString& a_kept) { return a_kept.data() == a_art->model.data(); })) {
+				gKeptModels.push_back(a_art->model);
+			}
+			a_art->SetModel(a_model);
+		}
+
 		// point an art form at our copy, or back at the model it had
 		void Point(RE::BGSArtObject* a_art, const char* a_ours)
 		{
@@ -412,10 +428,7 @@ namespace Plugin
 				it = gOriginal.emplace(a_art, now ? now : "").first;
 			}
 			const std::string want = a_ours ? std::string(a_ours) : it->second;
-			const char*       now = a_art->GetModel();
-			if (!now || want != now) {
-				a_art->SetModel(want.c_str());
-			}
+			SetModelKept(a_art, want.c_str());
 		}
 
 		void Paint()
@@ -457,8 +470,8 @@ namespace Plugin
 				gWornHand = LightKit::NewForm<RE::BGSArtObject>();
 			}
 			if (gWornDome && gWornHand) {
-				gWornDome->SetModel(look.wornDome);
-				gWornHand->SetModel(has360 && !other.color ? look.sphereWornHand : look.wornHand);
+				SetModelKept(gWornDome, look.wornDome);
+				SetModelKept(gWornHand, has360 && !other.color ? look.sphereWornHand : look.wornHand);
 				std::size_t worn = 0;
 				for (const auto& r : kWorn) {
 					if (auto* e = dh->LookupForm<RE::EffectSetting>(r.id, r.plugin)) {
