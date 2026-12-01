@@ -560,10 +560,12 @@ namespace Plugin
 		ReadCreatureBases();
 		gCreatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
 		SKSE::log::info("data: {} projectile(s) only creatures' spells fire are left to Creatures (no row of ours)", gCreatureProjectiles.size());
-		// each one named, so the derived set can be read against the old named list before that list goes
+#ifdef FADE_DEBUG_PAGE
+		// the testing DLL names each one, so the derived set can be read against the old named list
 		for (const auto* projectile : gCreatureProjectiles) {
 			SKSE::log::info("[STREAM-CREATURE] {}", EditorIdOf(projectile));
 		}
+#endif
 		gKeysLongestFirst = LongestFirst(gMeshOwner);
 		FindShaderOwners();
 		gStreamKeysLongestFirst = LongestFirst(gStreams);

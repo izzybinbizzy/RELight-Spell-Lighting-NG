@@ -175,11 +175,11 @@ namespace
 	{
 		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && IlluminatedModLoaded()) {
 			gBothLightingMods = true;
-			SKSE::log::critical("Illuminated - Spell Lighting NG is installed too: RELight - Spell Lighting NG does not run this session");
+			SKSE::log::critical("Illuminated - Spell Lighting NG is installed too: neither mod runs this session");
 		}
 		if (gBothLightingMods) {
 			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
-				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so RELight does not run. Remove one of them.");
+				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so neither of them runs. Remove one of them.");
 			}
 			return;
 		}

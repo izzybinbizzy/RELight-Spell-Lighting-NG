@@ -651,7 +651,7 @@ namespace Plugin
 		void DrawUnreadNotice()
 		{
 			if (SettingsUnread() || gPresetsUnread || Fade::FilesUnread()) {
-				MenuStyle::Warning(T(MenuStyle::kUnreadNotice));
+				MenuStyle::Warning(T("A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, and the file is left as it was."));
 			}
 		}
 
