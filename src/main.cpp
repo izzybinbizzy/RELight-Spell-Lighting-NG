@@ -50,7 +50,6 @@
 
 #include "BeamRow.h"
 #include "Fade.h"
-#include "FloorLightFix.h"
 #include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
@@ -175,11 +174,11 @@ namespace
 	{
 		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && IlluminatedModLoaded()) {
 			gBothLightingMods = true;
-			SKSE::log::critical("Illuminated - Spell Lighting NG is installed too: neither mod runs this session");
+			SKSE::log::critical("Illuminated - Spell Lighting NG is installed too: RELight - Spell Lighting NG does not run this session");
 		}
 		if (gBothLightingMods) {
 			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
-				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so neither of them runs. Remove one of them.");
+				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so RELight does not run. Remove one of them.");
 			}
 			return;
 		}
@@ -252,16 +251,14 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// ONE trampoline for every call this DLL wraps, 14 bytes a 5-byte call: up to 4 spell-light sites and the cell animations
-	// (trampoline check.py counts them); the Floor Light Fix's two calls take their own room. VR writes only the three
-	// spell-light sites (no fourth, no cell animations, no Floor Light Fix), so it asks for those alone
+	// (trampoline check.py counts them). VR writes only the three spell-light sites (no fourth, no cell animations), so it
+	// asks for those alone
 	const bool vr = REL::Module::IsVR();
-	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = vr ? 3 * 14 : 5 * 14 + FloorLightFix::kTrampolineBytes });
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = vr ? 3 * 14 : 5 * 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("RELight - Spell Lighting NG", "RELight - Spell Lighting NG", "RELight - Spell Lighting NG - VR")) {
 		return true;
 	}
-	// the shared Floor Light Fix (until Ivy publishes theirs): the first of our mods to load hooks it, the rest stand down
-	FloorLightFix::Install();
 	// the spell-light hooks are installed at SKSE's post-load (OnMessage), after every plugin has loaded
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
 	SKSE::log::info("RELight - Spell Lighting NG {} loaded on Skyrim {} ({}); waiting for the game's data", SKSE::GetPluginVersion().string("."), REL::Module::get().version().string("."),
