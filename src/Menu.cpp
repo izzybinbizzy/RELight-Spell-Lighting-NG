@@ -823,7 +823,7 @@ namespace Plugin
 					SetBurnEmBannersLightsItself(theirs);
 					SaveSettings();
 				}
-				MenuStyle::Tip(T("On: Burn'em Banners lights its burning banners in place of RELight's fire light."));
+				MenuStyle::Tip(T("On: Burn'em Banners lights its burning banners in place of RELight's fire light, but only banners damaged to a burning stage, not ones set alight by fire."));
 			}
 		}
 
