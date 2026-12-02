@@ -2,20 +2,18 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
-// Pages in SKSE Menu Framework's Mod Control Panel, under the mod's own section, in his order: HUD (the charge gems) right
-// below the mod's Configs page, then Fading - his answer 2026-10-13: "HUD right below Configs, Lights by
-// Item after Fading" (the mod's own Menu.cpp adds Choose Your Own Color, FadeItems.cpp's Items::Render, after these). Settings ("Fading"): every other setting of the
-// module (his rule: settings live in the SKSE menu only), live on the next frame and saved on the game's main thread (never
-// the render thread); the rule files pick weapons one by one. Debug (ONLY in the testing DLL of the PDB and Source download - his call: "remove fading
-// debug entirely only keep it with source and pdb as an in game testing dll"; built with FADE_DEBUG_PAGE): the debug log,
+// Pages in SKSE Menu Framework's Mod Control Panel, under the mod's own section: HUD (the charge gems) right below the mod's
+// Configs page, then Fading (the mod's own Menu.cpp adds Choose Your Own Color, FadeItems.cpp's Items::Render, after these).
+// Settings ("Fading"): every other setting of the module (settings live in the SKSE menu only), live on the next frame and
+// saved on the game's main thread (never the render thread); the rule files pick weapons one by one. Debug (ONLY in the
+// testing DLL of the PDB and Source download, built with FADE_DEBUG_PAGE): the debug log,
 // each tracked hand's weapon, charge, the numbers on its lights and how many lights were found, plus the rule files and
 // their problems - what a bug report needs.
 // The look is the shared MenuStyle.h with these pages' warm glowing headings; an optional HUD element shows one charge gem
 // per hand of the player beside the health bar (HudGems), drawn from Hud() (FadeLights.cpp), a small copy the main thread
 // publishes once a frame, so the render thread never waits on the per-frame pass; HUD NG's editor can move, size, fade or hide
-// each gem when HUD NG is installed (HudNg, below). There is no reticle of ours (his order
-// 2026-10-19: "only have reticle available through reticle arcs mod. no settings in our mod") - FadeArcs.cpp offers the
-// module's bars to Reticle Arcs.
+// each gem when HUD NG is installed (HudNg, below). There is no reticle of ours and no setting for one - FadeArcs.cpp offers
+// the module's bars to Reticle Arcs.
 
 #ifndef WIN32_LEAN_AND_MEAN
 #	define WIN32_LEAN_AND_MEAN
@@ -143,7 +141,7 @@ namespace Fade
 			Tip(a_tip);
 		}
 
-		// the file is written on the game's main thread, never on the render thread these pages run on (his rule): one task,
+		// the file is written on the game's main thread, never on the render thread these pages run on: one task,
 		// however many changes come before it runs
 		void QueueSave()
 		{
@@ -200,7 +198,7 @@ namespace Fade
 				"How much of the fade the light's reach follows too. 0%: only the brightness fades; 100%: the reach shrinks just as much.",
 				save);
 			Toggle("Dim the glow too", s.dimShader,
-				"The blade's glow fades with the charge too, and a self-cast spell's glow with your magicka while Spells is on.",
+				"The blade's glow fades with the charge too, and a self-cast spell's glow with the caster's magicka while Spells is on.",
 				save);
 
 			GlowHeading(Icon::kMoon, "Nearly empty");
@@ -210,8 +208,7 @@ namespace Fade
 			Percent("Sputter strength", t.sputterStrength, 0, 100, "How deep the deepest dip goes, at empty.", save);
 			ImGuiMCP::EndDisabled();
 			Toggle("Steady at empty", t.emptySteady, "At exactly 0% the light stops sputtering and holds still.", save);
-			// HIS WORD: "remove cools toward option in color cooling, the only option will be grey, ember cooling only
-			// for fire spell types that are orange" (Glow::TintFor)
+			// no tint choice: grey, with ember cooling only for orange fire spells (Glow::TintFor)
 			Toggle("Color cooling", t.cool,
 				"Below the sputter level the light drains toward grey; orange fire turns a dull ember.",
 				save);
@@ -230,15 +227,14 @@ namespace Fade
 			Percent("Flare strength", t.flareStrength, 0, 200, "How far past full the recharge flare swells.", save);
 			ImGuiMCP::EndDisabled();
 
-			// HIS WORD: "put bound weapons above own light for unlit weapons in the what fades menu. completely remove
-			// own light for unlit weapons option" - gone with its setting (an OwnLight line in an older Fading.ini is read past
-			// and left out at the next save)
+			// the old "own light for unlit weapons" option is gone with its setting (an OwnLight line in an older Fading.ini is read
+			// past and left out at the next save)
 			GlowHeading(Icon::kWand, "What fades");
 			Toggle("Weapon enchantments", s.weapons, "An enchanted weapon's lights and glow follow its charge.", save);
 			ImGuiMCP::SameLine(column);
 			Toggle("Staves", s.staves, "A staff's lights and glow follow its charge.", save);
 			Toggle("Spells", s.spells,
-				"A spell's hand lights and glow dim as your magicka runs low.",
+				"A spell's hand lights and glow dim as the caster's magicka runs low.",
 				save);
 			Toggle("Bound weapons", s.bound,
 				"A bound weapon has no charge: its light stays full, then fades over the last seconds of its spell.", save);
@@ -257,11 +253,11 @@ namespace Fade
 			{
 				static const char* const kWho[] = { TR_MARK("Player"), TR_MARK("Player and followers"), TR_MARK("Everyone") };
 				Choice("Whose", s.who, kWho, 3,
-					"Whose lights fade: yours, your followers' too, or every caster near you (other people's weapons rarely lose charge).",
+					"Whose lights fade: the player's, followers' too, or every caster nearby (other people's weapons rarely lose charge).",
 					save);
 			}
 
-			GlowHeading(Icon::kBook, "By Magicka Type");  // his name for it (was "By kind of magic")
+			GlowHeading(Icon::kBook, "By Magicka Type");  // was "By kind of magic"
 			ImGuiMCP::TextDisabled("%s", T("By the strongest effect of an enchantment or a spell. Off: that kind keeps its full light."));
 			{
 				static const char* const kElementLabels[] = { TR_MARK("Fire"), TR_MARK("Frost"), TR_MARK("Shock"), TR_MARK("Absorb"),
@@ -289,9 +285,7 @@ namespace Fade
 			Commit(before, s, save);
 		}
 
-		// HIS MENU: "make a HUD submenu placed right below configs. add logical and simple options for
-		// toggling and messing with our hud stuff" - its own page (registered first of the module's pages, so it sits right
-		// below the mod's Configs page; his answer 2026-10-13):
+		// the HUD page, its own page (registered first of the module's pages, so it sits right below the mod's Configs page):
 		// the charge gems (place, size, opacity, the percent). The gems show what the fading module tracks, so they
 		// need Fading's Enabled on.
 		void __stdcall RenderHudSettings()
@@ -318,8 +312,7 @@ namespace Fade
 			Percent("Gem size", s.hudGemSize, 50, 200, "How big the gems are.", save);
 			Percent("Gem opacity", s.hudGemOpacity, 10, 100, "How strongly the gems show over the game.", save);
 			Toggle("Show the percent", s.hudGemPercent, "The charge in percent under each gem.", save);
-			// his ask 2026-10-16 ("it was fully charged, give toggle to change that setting"): off keeps his 2026-10-10 rule - a gem
-			// only once the charge drops
+			// off: a gem only once the charge drops; on: full weapons too
 			Toggle("Show at full charge", s.hudGemFull,
 				"Shows a gem for full weapons too, not only once the charge starts dropping.",
 				save);
@@ -337,7 +330,7 @@ namespace Fade
 			{
 				Settings s = Config();
 				bool     save = false;
-				Toggle("Debug log", s.debugLog, "Writes each tracked weapon, rule match, pulse and flare to my log file.", save);
+				Toggle("Debug log", s.debugLog, "Writes each tracked weapon, rule match, pulse and flare to the mod's log file.", save);
 				if (save) {
 					ApplySetting("DebugLog", s.debugLog ? 1 : 0);
 					QueueSave();
@@ -405,8 +398,8 @@ namespace Fade
 			GlowHeading(Icon::kBulb, "Lights");
 			ImGuiMCP::Text(T("%zu light(s) being scaled; %zu glow(s) dimmed"), ScaledLightCount(), DimmedGlowCount());
 			if (const auto frozen = FrozenLightCount()) {
-				ImGuiMCP::TextColored(kGold, T("%zu light(s) held steady: another plugin scales them the same way"), frozen);
-				Tip("Another mod scales these lights too, so I hold them steady; they still fade.");
+				ImGuiMCP::TextColored(kGold, T("%zu light(s) held steady: another plugin scales those the same way"), frozen);
+				Tip("Another mod scales these lights too, so those are held steady; the fade still applies.");
 			}
 
 			GlowHeading(Icon::kBook, "Rule files");
@@ -464,8 +457,8 @@ namespace Fade
 			return out;
 		}
 
-		// THE MENUS (his report: "the widgets also do not turn off when opening the menus like all other widgets
-		// do"). The HUD state is published from the player's update, which stops while a menu pauses the game - so the last
+		// THE MENUS (the gems hide when a game menu opens, as every other HUD widget does).
+		// The HUD state is published from the player's update, which stops while a menu pauses the game - so the last
 		// frame's state stood on screen over the inventory. A menu open / close watcher keeps the set of open game menus
 		// that hide the HUD; the render thread reads one flag.
 		class MenuWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -519,8 +512,7 @@ namespace Fade
 			return ui && (ui->GameIsPaused() || !ui->IsShowingMenus());
 		}
 
-		// THE 3D SOUL GEM (his order: "I want a blender made 3d soul gem in super high detail (but optimized well so as to not
-		// cause performance issues while retaining clarity) for the hud"). Pre-rendered in Blender by the mod's own render and
+		// THE 3D SOUL GEM (detailed, yet cheap to draw). Pre-rendered in Blender by the mod's own render and
 		// sheet tools (not part of this repository): a cut crystal turning about its long axis,
 		// kFrames pictures over one symmetry step (45 degrees) so the loop never jumps, in a kCols x kRows sheet; two looks - the
 		// dark empty crystal and the same crystal lit from inside in white, tinted here and shown from the bottom up to the
@@ -872,11 +864,10 @@ namespace Fade
 		// pixels per HUD unit on one axis (ImGui's framebuffer scale), 1 when it reads nothing usable
 		[[nodiscard]] float PixelsPerUnit(float a_scale) noexcept { return std::isfinite(a_scale) && a_scale > 0.0f ? a_scale : 1.0f; }
 
-		// THE HUD GEMS (his word: each hand has its own cut soul gem on its own side of the health bar). 🔁 HIS WORD
-		// "the enchantment gems should not work for spells and only show when the weapon enchantment is dropping"
-		// and "remove the circle surrounding the soul gem widgets" - a gem is a WEAPON hand's (an enchantment's in that hand's light color,
+		// THE HUD GEMS: each hand has its own cut soul gem on its own side of the health bar, never for a spell, with no circle
+		// round it - a gem is a WEAPON hand's (an enchantment's in that hand's light color,
 		// soul-gem violet with no light found, pale blue for a bound weapon, ember under the sputter point), shown once its charge is below full - or
-		// always with Show at full charge (his ask 2026-10-16) - with no halo. Render thread: it reads only Hud().
+		// always with Show at full charge - with no halo. Render thread: it reads only Hud().
 		void __stdcall RenderHud()
 		{
 			using namespace ImGuiMCP;
@@ -1041,18 +1032,21 @@ namespace Fade
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&MenuWatch::Get());  // the HUD elements hide over the game's menus
 		}
 		HudGem::Register();  // the HUD-layer gems (FadeHudGem.cpp)
-		if (!SKSEMenuFramework::IsInstalled()) {
-			SKSE::log::warn("SKSE Menu Framework is not installed, so there is no settings page; the settings file still applies");
+		// its file on the drive is not enough: a framework that did not load takes every page and shows none
+		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
+			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page; the settings file still applies");
 			return;
 		}
 		// under the mod's own section; the colour scheme is the plugin's (its Menu.cpp sets it first): one DLL, one theme
-		SKSEMenuFramework::SetSection(T(Mod::kName));
 		// the mod's own pages up to Configs come before these; Choose Your Own Color and the rest after them (its RegisterMenuTail)
-		SKSEMenuFramework::AddSectionItem(T("HUD"), LightKit::GuardedDraw<RenderHudSettings>);
-		SKSEMenuFramework::AddSectionItem(T("Fading"), LightKit::GuardedDraw<RenderSettings>);
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName(Mod::kName));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("HUD"), LightKit::GuardedDraw<RenderHudSettings>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Fading"), LightKit::GuardedDraw<RenderSettings>);
 #ifdef FADE_DEBUG_PAGE
-		SKSEMenuFramework::AddSectionItem(T("Fading - debug"), LightKit::GuardedDraw<RenderDebug>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Fading - debug"), LightKit::GuardedDraw<RenderDebug>);
 #endif
+		});
 		SKSEMenuFramework::AddHudElement(LightKit::GuardedDraw<RenderHud>);
 		SKSE::log::info("settings pages added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}

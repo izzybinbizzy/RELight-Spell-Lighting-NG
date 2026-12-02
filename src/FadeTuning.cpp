@@ -2,20 +2,23 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file and the notice at the top of main.cpp.
 //
-// THE ALL-IN-ONE ADVANCED SETTINGS FILE - HIS RULE: "illuminated and relight should also both be dumping inis for all
-// settings that can be changed that make sense like illuminated does for fading. nothing that the skse menu already handles
-// though. make them aio and seperated by category such as fading." So: ONE file per mod (Mod::kAdvancedPath), a section per
+// THE ALL-IN-ONE ADVANCED SETTINGS FILE: ONE file per mod (Mod::kAdvancedPath), a section per
 // category, holding the values worth tuning that the menu does NOT show - the menu's settings stay in the menu and its own files.
 // The main download ships the file, every line explained (the generators write it from the Register calls). At data load it is
 // read, then the player's own file beside it (Mod::kAdvancedCustomPath, in no download) whose lines win; a value out of range is
 // clamped and said in the log. The file is written only when it is missing, older than this layout or lacks a value (its values
-// kept); a file saved as UTF-16 is neither read nor rewritten. Read once: a change takes effect the next time the game starts.
+// kept); a file saved as UTF-16 (Notepad's "Unicode") is read like any other (SettingsFile.h), and a file of any size. Read once: a
+// change takes effect the next time the game starts.
 
 #include "Fade.h"
 #include "FadeTuningText.h"
+#include "SettingsFile.h"
 
+#include <atomic>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <string>
 
 namespace Fade::Tuning
 {
@@ -34,35 +37,18 @@ namespace Fade::Tuning
 		}
 
 		// values an older version wrote ("section|key", lower case): passed over quietly and left out of a rewritten file - the
-		// reticle's, his order 2026-10-19 ("completely remove our reticle options ... no settings in our mod")
+		// reticle's (no reticle of ours, and no setting for one)
 		constexpr std::string_view kRetired[]{ "hud|reticlegap", "hud|reticlelength", "hud|crosshairbarwidth", "hud|crossfirebarwidth",
 			"hud|crosshairbardrop", "hud|crossfirebardrop", "hud|emptypulsespeed", "hud|fullpulseseconds", "hud|reticleholdseconds" };
 
-		// a_failed: the file is there but could not be opened or read (locked, no read right) - told apart from a missing file, so
-		// a file that only failed to read is never taken for an empty one and written over
-		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed)
+		// a_failed: the file is there but could not be read whole (locked, cut short, no text) - told apart from a missing file, so
+		// a file that only failed to read is never taken for an empty one and written over; a_why says what stopped it
+		[[nodiscard]] std::string ReadWhole(const std::string& a_path, bool& a_failed, std::string& a_why)
 		{
-			std::error_code ec;
-			const bool      there = std::filesystem::exists(a_path, ec);
-			std::ifstream   in(a_path, std::ios::binary);
-			a_failed = there && !in.is_open();
-			if (!in.is_open()) {
-				return {};
-			}
-			// read to the size the file system gives, so a read that stops early is a failure, never a shorter file (an empty one reads fine)
-			const auto size = std::filesystem::file_size(a_path, ec);
-			if (ec) {
-				a_failed = true;
-				return {};
-			}
-			std::string text(static_cast<std::size_t>(size), '\0');
-			in.read(text.data(), static_cast<std::streamsize>(text.size()));
-			if (in.gcount() != static_cast<std::streamsize>(text.size())) {
-				a_failed = true;
-				return {};
-			}
-			a_failed = false;
-			return text;
+			auto file = SettingsFile::Whole(std::filesystem::path(a_path));
+			a_failed = file.Unreadable();
+			a_why = file.why;
+			return std::move(file.text);
 		}
 
 		// sections renamed for the player-ordered layout: a file written before still reads under its old name
@@ -138,7 +124,7 @@ namespace Fade::Tuning
 				}
 				const auto bar = key.find('|');
 				if (const auto i = TuningText::Nearest(key.substr(0, bar), key.substr(bar + 1), a_texts); i < a_texts.size()) {
-					SKSE::log::warn("advanced settings: {} {} is not a setting; it is passed over - did you mean [{}] {}?", a_file, e.shown,
+					SKSE::log::warn("advanced settings: {} {} is not a setting; it is passed over - the nearest setting is [{}] {}", a_file, e.shown,
 						a_texts[i].section, a_texts[i].key);
 				} else {
 					SKSE::log::warn("advanced settings: {} {} is not a setting; it is passed over", a_file, e.shown);
@@ -160,24 +146,17 @@ namespace Fade::Tuning
 		auto&             knobs = Knobs();
 		const auto        from = SettingsText::ReadFrom(Mod::kAdvancedPath, Mod::kOldAdvancedPath);
 		bool              mainFailed = false, mineFailed = false;
-		const std::string mainText = ReadWhole(from, mainFailed);
-		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed);
+		std::string       mainWhy, mineWhy;
+		const std::string mainText = ReadWhole(from, mainFailed, mainWhy);
+		const std::string mineText = ReadWhole(Mod::kAdvancedCustomPath, mineFailed, mineWhy);
 		if (mainFailed) {
-			SKSE::log::warn("advanced settings: {} is there but could not be read; its defaults hold and it is not written again", from);
+			SKSE::log::warn("advanced settings: {} is there but could not be read ({}); its defaults hold and it is not written again", from, mainWhy);
 		}
 		if (mineFailed) {
-			SKSE::log::warn("advanced settings: {} is there but could not be read; it is not used", Mod::kAdvancedCustomPath);
+			SKSE::log::warn("advanced settings: {} is there but could not be read ({}); it is not used", Mod::kAdvancedCustomPath, mineWhy);
 		}
-		// a file saved as UTF-16 would read as nothing but noise: it is not read, never rewritten, and its defaults hold
-		const bool mainWide = TuningText::Utf16(mainText), mineWide = TuningText::Utf16(mineText);
-		if (mainWide) {
-			SKSE::log::warn("advanced settings: {} is saved as UTF-16 (Unicode); it is not read and left as it is - save it as UTF-8 to use its values", from);
-		}
-		if (mineWide) {
-			SKSE::log::warn("advanced settings: {} is saved as UTF-16 (Unicode); it is not read - save it as UTF-8 to use its values", Mod::kAdvancedCustomPath);
-		}
-		auto                          found = mainWide ? TuningText::Entries{} : TuningText::Parse(mainText);
-		auto                          mine = mineWide ? TuningText::Entries{} : TuningText::Parse(mineText);
+		auto                          found = TuningText::Parse(mainText);
+		auto                          mine = TuningText::Parse(mineText);
 		std::vector<float>            fileValues;
 		std::size_t                   taken = 0, takenMine = 0;
 		std::vector<TuningText::Knob> texts;
@@ -199,12 +178,20 @@ namespace Fade::Tuning
 		WarnUnused(found, "the file:", texts);
 		WarnUnused(mine, "Custom:", texts);
 		SKSE::log::info("advanced settings: {} value(s) of {} read from {}, {} from {}", taken, knobs.size(), from, takenMine, Mod::kAdvancedCustomPath);
+		// for the log, so a bug report shows a player's own values: each value that differs from its default
+		std::string changed;
+		for (const auto& k : knobs) {
+			if (const float v = k.value->load(std::memory_order_relaxed); v != k.text.def) {
+				changed += std::format("{}[{}] {}={} (default {})", changed.empty() ? "" : ", ", k.text.section, k.text.key, v, k.text.def);
+			}
+		}
+		SKSE::log::info("advanced settings: {}", changed.empty() ? std::string("every value at its default") : "changed from the default: " + changed);
 		// written only when there is no file, one older than this layout or one that lacks a value (its own values kept, never the
-		// Custom file's); a UTF-16 file is left alone
+		// Custom file's); one that could not be read is left alone
 		std::error_code ec;
-		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec);
+		const bool      haveNew = std::filesystem::exists(Mod::kAdvancedPath, ec) || ec;  // an error looking: as there, never written over
 		const bool      older = TuningText::FileVersion(mainText) < TuningText::kFileVersion;
-		if (mainWide || mainFailed || (haveNew && !older && !lacks)) {
+		if (mainFailed || (haveNew && !older && !lacks)) {
 			return;
 		}
 		// a file the player made read-only stays as it is: its defaults hold for what it lacks

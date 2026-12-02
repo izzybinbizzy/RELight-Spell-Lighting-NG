@@ -92,14 +92,17 @@ namespace Fade
 			bool                            fromKnown{ false };                      // cleared by a write not ours (an item, a re-base)
 		};
 
+		// a glow is never held: the game detaches a finished effect at once and hands it to its collector, so a hold of ours could be
+		// its last reference. Every effect leaving the game's list passes its Detach, which puts the glow back and drops the entry first
+		// (BeforeShaderDetach), so an entry here always names a live effect and its add-ons
 		struct ShaderSeen
 		{
-			RE::NiPointer<RE::ShaderReferenceEffect> effect;
-			Glow::Scaled                             fill, rim;
-			RE::NiPointer<RE::NiAVObject>            enbGlow;  // ENB Lights For Effect Shaders' particle add-on on this glow
-			Glow::Scaled                             glowScale;
-			bool                                     enbSearched{ false };
-			std::uint32_t                            frame{ 0 };
+			RE::ShaderReferenceEffect*    effect{ nullptr };
+			Glow::Scaled                  fill, rim;
+			RE::NiPointer<RE::NiAVObject> enbGlow;  // ENB Lights For Effect Shaders' particle add-on node, held: the effect may rebuild its add-ons
+			Glow::Scaled                  glowScale;
+			bool                          enbSearched{ false };
+			std::uint32_t                 frame{ 0 };
 		};
 
 		constexpr std::string_view kEnbGlowNode = "po3_ENBLightGlow";
@@ -166,6 +169,7 @@ namespace Fade
 		std::unordered_map<std::uint64_t, HandTrack>     gHands;
 		std::unordered_map<RE::NiPointLight*, LightSeen> gLights;
 		std::unordered_map<const void*, ShaderSeen>      gShaders;
+		std::atomic<bool>                                gShaderDetachHooked{ false };  // the plugin's Detach (0x27) hook is in: see AfterShaderEffect
 		std::unordered_map<const void*, ArtSeen>         gArt;
 		// how many WEAPON hands are active (the only ones the effect hooks can use - ActiveHand), read without the lock by the
 		// effect hooks: every art and shader effect in the world calls them each frame, and with no enchanted weapon out they need
@@ -996,7 +1000,7 @@ namespace Fade
 		}
 
 		// the shout the player has ready: the light its first word's spell wears - an effect's own light, else the light of
-		// the projectile it fires (his yes 2026-10-20: Reticle Arcs' shout bar in our color too). None for a power or a shout
+		// the projectile it fires (Reticle Arcs' shout bar in our color too). None for a power or a shout
 		// with no light; on Illuminated a light the plugin replaced reads as its own copy, so the bar wears the color we draw.
 		std::optional<Glow::Rgb> ShoutColor(RE::PlayerCharacter* a_player)
 		{
@@ -1094,13 +1098,26 @@ namespace Fade
 				return;
 			}
 			tasks->AddUITask([session = gHudSession.load(std::memory_order_relaxed)] {
-				const auto             boxes = ReadHudBoxes();
-				const std::scoped_lock lock{ gBoxLock };
-				if (session != gHudSession.load(std::memory_order_relaxed)) {
-					return;  // the old game's HUD: its boxes and its pending flag are not the new one's
+				bool read = false;
+				LightKit::Guarded("fading: HUD boxes", [session, &read] {
+					const auto             boxes = ReadHudBoxes();
+					const std::scoped_lock lock{ gBoxLock };
+					read = true;
+					if (session != gHudSession.load(std::memory_order_relaxed)) {
+						return;  // the old game's HUD: its boxes and its pending flag are not the new one's
+					}
+					gHudBoxes = boxes;
+					gBoxesAsked.store(false, std::memory_order_relaxed);
+				});
+				// a read that threw is asked again by the next pass
+				if (!read) {
+					// the same session asks again on its next frame with gems; an old session's failed task leaves the new one's ask alone
+					const std::scoped_lock lock{ gBoxLock };
+					if (session == gHudSession.load(std::memory_order_relaxed)) {
+						gHudNew.store(true, std::memory_order_relaxed);
+						gBoxesAsked.store(false, std::memory_order_relaxed);
+					}
 				}
-				gHudBoxes = boxes;
-				gBoxesAsked.store(false, std::memory_order_relaxed);
 			});
 		}
 
@@ -1318,8 +1335,8 @@ namespace Fade
 			if (a_asks.previewOn) {  // before a new weapon's reset, so the preview's charge is not taken as a hit or a refill
 				h.fraction = Glow::Clamp01(a_asks.previewFraction);
 			}
-			// the gem of a bound weapon counts its spell's whole time down (his report 2026-10-16: no gem on a bound sword
-			// with half its time gone - it read the light's fraction, full until the last seconds)
+			// the gem of a bound weapon counts its spell's whole time down (the light's fraction stays full until the last seconds,
+			// so a bound sword with half its time gone showed no gem)
 			h.hudFraction = Glow::HudFraction(h.reading.bound, a_asks.previewOn, h.reading.current, h.reading.max, h.fraction);
 			if (a_asks.previewToggled) {
 				h.glow.lastFraction = h.fraction;  // the preview going on or off is not a hit or a refill either
@@ -1374,7 +1391,7 @@ namespace Fade
 			gActiveHands = gActiveList.size();
 			gActiveSpellHands = spells;
 			PublishHud(a_s, a_hudHidden);
-			Items::Apply();  // last: an item's own choice wins over the fading (his order, FadeItems.cpp)
+			Items::Apply();  // last: an item's own choice wins over the fading (FadeItems.cpp)
 			// asleep too with every hand at rest, once Sweep has had its passes; a gem on screen keeps the pass for its HUD check. Full is what the
 			// lights already show, so the effect hooks have nothing to do either, and no actor is held
 			const bool rest = !a_gems && !a_previewOn && !Items::Holding() && std::ranges::all_of(gHands, [](const auto& a_hand) { return !a_hand.second.active || AtRest(a_hand.second); });
@@ -1562,12 +1579,16 @@ namespace Fade
 		Items::ReapplyUnder(light);
 	}
 
+	void ShaderDetachHooked() noexcept { gShaderDetachHooked.store(true, std::memory_order_release); }
+
 	void AfterShaderEffect(RE::ShaderReferenceEffect* a_effect)
 	{
-		// the cheap test first: every effect shader in the loaded world comes through here every frame
+		// the cheap test first: every effect shader in the loaded world comes through here every frame. A glow is kept by address only,
+		// so none is dimmed until the plugin's Detach hook is in (a data load stopped part way may never install it)
 		const bool weapons = gActiveHands.load(std::memory_order_relaxed) > 0;
 		const bool spells = gActiveSpellHands.load(std::memory_order_relaxed) > 0;
-		if ((!weapons && !spells) || !gDimShader.load(std::memory_order_relaxed) || !a_effect || !a_effect->effectShaderData) {
+		if ((!weapons && !spells) || !gDimShader.load(std::memory_order_relaxed) || !a_effect || !a_effect->effectShaderData ||
+			!gShaderDetachHooked.load(std::memory_order_acquire)) {
 			return;
 		}
 		RE::Actor*           actor = nullptr;
@@ -1595,7 +1616,7 @@ namespace Fade
 		auto [it, added] = gShaders.try_emplace(a_effect);
 		auto& seen = it->second;
 		if (added) {
-			seen.effect.reset(a_effect);
+			seen.effect = a_effect;
 			WakeHands();  // the pass may sleep with this spell sheathed: this glow follows the hand from now on
 		}
 		seen.frame = gFrame;
@@ -1617,6 +1638,20 @@ namespace Fade
 		}
 		if (seen.enbGlow) {
 			seen.enbGlow->local.scale = seen.glowScale.Apply(seen.enbGlow->local.scale, (std::max)(k * k * k, 0.05f));
+		}
+	}
+
+	void BeforeShaderDetach(RE::ShaderReferenceEffect* a_effect)
+	{
+		// called by the game's Detach (the plugin's hook, before the original): the effect and its add-ons are still whole here. The
+		// game's own lock may be held, and the pass never takes that lock under gLock, so the order is the effect update's
+		if (!a_effect) {
+			return;
+		}
+		std::lock_guard lock(gLock);
+		if (const auto it = gShaders.find(a_effect); it != gShaders.end()) {
+			RestoreShader(it->second);
+			gShaders.erase(it);
 		}
 	}
 
@@ -1748,8 +1783,8 @@ namespace Fade
 
 	// an ACTIVE weapon hand's roots are the ones the fading pass keeps. While Fading is off or the weapon is exempt it keeps
 	// none, so Lights by Item's own record is read instead (gItemRoots - the effect hooks fill it from the next frame on): an
-	// item's choice reaches an enchantment's glow whatever the fading state (his answer 2026-10-14 "Fix it in 2.2", CodeRabbit
-	// on RELight #16). Main thread (Items::Apply), under gLock.
+	// item's choice reaches an enchantment's glow whatever the fading state (CodeRabbit on RELight #16). Main thread
+	// (Items::Apply), under gLock.
 	std::vector<RE::NiAVObject*> EffectRootsOf(const RE::Actor* a_actor, bool a_left)
 	{
 		std::vector<RE::NiAVObject*> out;

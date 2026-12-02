@@ -33,6 +33,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "CreatureBases.h"
+#include "CreatureSpells.h"
 #include "Plugin.h"
 #include "Po3Tweaks.h"
 
@@ -111,8 +112,12 @@ namespace Plugin
 			if (!FormText::ParseHex(a_text.substr(0, tilde), local)) {  // the whole text is the number (2.2's CodeRabbit round)
 				return 0;
 			}
-			auto* dh = RE::TESDataHandler::GetSingleton();
-			return dh ? dh->LookupFormID(local, a_text.substr(tilde + 1)) : 0;
+			auto*       dh = RE::TESDataHandler::GetSingleton();
+			const auto  plugin = a_text.substr(tilde + 1);
+			const auto* file = dh ? dh->LookupModByName(plugin) : nullptr;
+			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
+			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
+			return file ? dh->LookupFormID(FormText::LocalID(local, file->IsLight()), plugin) : 0;
 		}
 
 		template <class Map, class Value>
@@ -186,7 +191,7 @@ namespace Plugin
 			}
 			const auto& file = read.file;
 			// an art pick's file counts only while that pick is chosen, a Dynamic Lighting file only while it is on (the installer's
-			// questions until 2.6 - his order to move them into the menu). Another pick's file still gives its colors, so a pick
+			// questions until 2.6, menu settings since). Another pick's file still gives its colors, so a pick
 			// changed in the menu recolors at once; the lights only that pick brings wait for the next start
 			const int group = DataText::PickGroup(file.option.pickGroup);
 			const int choice = group >= 0 ? DataText::PickChoice(group, file.option.pickName) : -1;
@@ -469,7 +474,8 @@ namespace Plugin
 				std::error_code inEc;
 				for (fs::recursive_directory_iterator it{ top->path(), inEc }, inEnd; !inEc && it != inEnd; it.increment(inEc)) {
 					std::error_code entryEc;
-					if (Lower(Fade::PathText(it->path().extension())) != ".json" || !it->is_regular_file(entryEc)) {
+					// exactly as Light Placer takes a file (its Manager.cpp: an exact ".json"): a ".JSON" it never reads lights nothing
+					if (it->path().extension() != ".json" || !it->is_regular_file(entryEc)) {
 						continue;
 					}
 					std::ifstream     in(it->path(), std::ios::binary);
@@ -490,6 +496,10 @@ namespace Plugin
 			SKSE::log::info("data: {} base form(s) Creatures lights through RE::Light are left to it ({} file(s) read, {} did not)",
 				gCreatureBases.size(), files, bad);
 		}
+
+		// every projectile only creatures' spells fire (the Spriggan Matron's swarm sprays): no row of ours, Creatures installed or not.
+		// Filled once at data load, read only after
+		std::unordered_set<const RE::BGSProjectile*> gCreatureProjectiles;
 	}
 
 	void LoadData()
@@ -548,6 +558,14 @@ namespace Plugin
 			}
 		}
 		ReadCreatureBases();
+		gCreatureProjectiles = CreatureSpells::AtDataLoad().projectiles;
+		SKSE::log::info("data: {} projectile(s) only creatures' spells fire are left to Creatures (no row of ours)", gCreatureProjectiles.size());
+#ifdef FADE_DEBUG_PAGE
+		// the testing DLL names each one, so the derived set can be read against the old named list
+		for (const auto* projectile : gCreatureProjectiles) {
+			SKSE::log::info("[STREAM-CREATURE] {}", EditorIdOf(projectile));
+		}
+#endif
 		gKeysLongestFirst = LongestFirst(gMeshOwner);
 		FindShaderOwners();
 		gStreamKeysLongestFirst = LongestFirst(gStreams);
@@ -614,6 +632,19 @@ namespace Plugin
 		return (!o.switchable || o.on) && (!o.weapons || WeaponLightsOn());
 	}
 
+	bool CreatureProjectile(const RE::TESForm* a_base)
+	{
+		// the creature bolts, cones and breaths Creatures 1.1 lights (Illuminated's StreamLights.cpp list), and every projectile only
+		// creatures' spells fire: no row or raised light of ours on them, with Creatures installed or not - the player's own
+		// projectiles on the same models keep theirs (rule file 6 1.3, the paired drop)
+		static constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
+			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
+			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
+		const auto*                                      projectile = a_base ? a_base->As<RE::BGSProjectile>() : nullptr;
+		return projectile && (gCreatureProjectiles.contains(projectile) ||
+								 std::ranges::find(kCreatureProjectiles, Lower(EditorIdOf(a_base))) != kCreatureProjectiles.end());
+	}
+
 	const Stream* StreamOf(const RE::TESForm* a_base)
 	{
 		// the Dwarven Spider's bolt (Skyrim.esm 0x4EFDF) is Illuminated - Creature Lighting NG's, row and light; the other bolts on its
@@ -622,13 +653,8 @@ namespace Plugin
 		if (!a_base || gStreams.empty() || a_base->GetFormID() == kCreatureBolt || CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner)) {
 			return nullptr;
 		}
-		// the creature bolts, cones and breaths Creatures 1.1 lights (Illuminated's StreamLights.cpp list): no row of ours on them, with
-		// Creatures installed or not - the player's own projectiles on the same models keep theirs (rule file 6 1.3, the paired drop)
-		static constexpr std::array<std::string_view, 8> kCreatureProjectiles{ "shockboltaimdwarvenspider", "dragonicespikevolleyprojectile",
-			"dragonicespikevolleyprojectile_aos", "dragonvoicealduinendtimesprojectile", "dragonfireprojectile02", "duncgalduinfireprojectile",
-			"dragonfrostprojectile01", "dragonfrostprojectile01_aos" };
 		return Cached(gStreamCache, a_base, [&]() -> const Stream* {
-			if (std::ranges::find(kCreatureProjectiles, Lower(EditorIdOf(a_base))) != kCreatureProjectiles.end()) {
+			if (CreatureProjectile(a_base)) {
 				return nullptr;
 			}
 			const auto key = KeyOf(a_base);
@@ -737,11 +763,21 @@ namespace Plugin
 		return a_base && !CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner) ? ElementHandColor(a_base, KeyOf(a_base)) : nullptr;
 	}
 
-	const RE::NiColor* TintOf(const RE::TESForm* a_base)
+	std::optional<RE::NiColor> TintOf(const RE::TESForm* a_base)
 	{
-		if (!a_base || (gMeshTints.empty() && gBaseTints.empty() && gHands.empty()) || CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner)) {
-			return nullptr;
+		// Radiant Bow's Sky Rune flames and Hallowed Bolt burst wear its Sky impact pick (RadiantBowColors.cpp), ahead of the cache:
+		// the pick changes in its MCM, not with ours. Handed out by value, so no thread or later ask overwrites a kept color
+		if (a_base && (a_base->Is(RE::FormType::Hazard) || a_base->Is(RE::FormType::Explosion))) {
+			const auto* model = a_base->As<RE::TESModel>();
+			const bool  hazard = a_base->Is(RE::FormType::Hazard);
+			if (const auto pick = model ? RadiantBowSkyColor(model->GetModel() ? model->GetModel() : "", hazard) : std::nullopt) {
+				return pick;
+			}
 		}
+		if (!a_base || (gMeshTints.empty() && gBaseTints.empty() && gHands.empty()) || CreatureBases::LeftToCreatures(a_base->GetFormID(), gCreatureBases, gBaseOwner)) {
+			return std::nullopt;
+		}
+		const auto byValue = [](const RE::NiColor* a_color) { return a_color ? std::optional{ *a_color } : std::nullopt; };
 		const auto work = [&]() -> const RE::NiColor* {
 			const auto key = KeyOf(a_base);
 			if (const auto* hand = ElementHandColor(a_base, key)) {
@@ -772,19 +808,19 @@ namespace Plugin
 		// cached as Cached does, with the epoch: an answer worked out while a pick changed is read again on the next ask
 		const auto id = a_base->GetFormID();
 		if ((id >> 24) == 0xFF) {
-			return work();
+			return byValue(work());
 		}
 		const auto epoch = TintEpoch();
 		{
 			std::lock_guard l{ gCacheLock };
 			if (const auto it = gTintCache.find(id); it != gTintCache.end() && it->second.first == epoch) {
-				return it->second.second;
+				return byValue(it->second.second);
 			}
 		}
 		const auto*     value = work();
 		std::lock_guard l{ gCacheLock };
 		gTintCache.insert_or_assign(id, std::pair{ epoch, value });
-		return value;
+		return byValue(value);
 	}
 
 	bool PickActive(int a_group, int a_choice) { return a_group < 0 || ArtPick(a_group) == a_choice; }
@@ -799,7 +835,8 @@ namespace Plugin
 		NoteSliderLook();
 	}
 
-	std::uint32_t TintEpoch() { return gTintEpoch.load(std::memory_order_acquire); }
+	// a Radiant Bow pick changed in its own menu moves it on too (RadiantBowColors.cpp)
+	std::uint32_t TintEpoch() { return gTintEpoch.load(std::memory_order_acquire) + RadiantBowGeneration(); }
 
 	const Stream* HeldOf(const RE::TESBoundObject* a_item, bool a_firstPerson)
 	{

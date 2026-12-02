@@ -61,7 +61,7 @@ namespace Glow
 	[[nodiscard]] inline float Clamp01(float a_v) noexcept { return std::clamp(a_v, 0.0f, 1.0f); }
 
 	// how big the HUD elements draw on a screen this many lines tall: 1 at 1080, held between 0.6 and 2.5. The charge gems
-	// take it (his answer 2026-10-13: the HUD grows with the screen - 1440p and 4K no smaller against the screen)
+	// take it, so the HUD grows with the screen - 1440p and 4K no smaller against the screen
 	[[nodiscard]] inline float ScreenScale(float a_lines) noexcept
 	{
 		return std::isfinite(a_lines) ? std::clamp(a_lines / 1080.0f, 0.6f, 2.5f) : 1.0f;
@@ -122,7 +122,7 @@ namespace Glow
 		bool                  operator==(const HudBoxes&) const = default;
 	};
 
-	// the HUD page's Gem place (his pick, checklist 626: both, as a choice)
+	// the HUD page's Gem place: by the charge meters or by the health bars
 	enum class GemPlace : int
 	{
 		kChargeMeters = 0,  // above each of the HUD's own charge meters
@@ -164,7 +164,8 @@ namespace Glow
 		} else {
 			const auto& health = a_b.bars[0];
 			// no health bar read but magicka and stamina apart (the vanilla HUD's layout, its health bar between them): the pair
-			// sits in that gap, where the health bar's end would be - their union would reach the screen's right edge
+			// sits over that gap, above the bars - level with them it sat on the health bar; their union would reach the screen's
+			// right edge
 			const auto& magicka = a_b.bars[1];
 			const auto& stamina = a_b.bars[2];
 			const bool  apart = !health.ok && magicka.ok && stamina.ok && (magicka.x1 < stamina.x0 || stamina.x1 < magicka.x0);
@@ -173,7 +174,7 @@ namespace Glow
 			// only a gap the pair fits in (a narrow one keeps the union's right end)
 			if (apart && (r.x0 - l.x1) * a_w >= step + a_gemW) {
 				const float mid = (l.x1 + r.x0) * 0.5f * a_w;
-				const float y = (std::min(l.y0, r.y0) + std::max(l.y1, r.y1)) * 0.5f * a_h - a_below * 0.5f;
+				const float y = std::min(l.y0, r.y0) * a_h - gap - a_below - a_gemH * 0.5f;
 				out = { GemSpot{ mid - step * 0.5f, y }, GemSpot{ mid + step * 0.5f, y } };
 			} else {
 				HudBox u{};
@@ -467,8 +468,8 @@ namespace Glow
 	}
 
 	// What the HUD's charge gem shows for a hand: the light's fraction (`a_light`: its charge, or the preview) - except a bound
-	// weapon's, which counts its spell's WHOLE time down while its light holds full until the last seconds (his report
-	// 2026-10-16: "no gem on bound sword"). A bound weapon with no duration (it lasts until dispelled) shows the light's value
+	// weapon's, which counts its spell's WHOLE time down while its light holds full until the last seconds (else a bound
+	// sword showed no gem). A bound weapon with no duration (it lasts until dispelled) shows the light's value
 	[[nodiscard]] inline float HudFraction(bool a_bound, bool a_preview, float a_current, float a_max, float a_light) noexcept
 	{
 		if (a_preview || !a_bound || !(a_max > 0.0f)) {
@@ -510,8 +511,7 @@ namespace Glow
 		return hue >= 10.0f && hue <= 50.0f;
 	}
 
-	// HIS WORD: "remove cools toward option in color cooling, the only option will be grey, ember cooling only for
-	// fire spell types that are orange" - a light cools toward grey, unless its magic is fire AND the light itself is orange
+	// a light cools toward grey, unless its magic is fire AND the light itself is orange
 	[[nodiscard]] inline CoolTint TintFor(bool a_fire, const Rgb& a_light) noexcept
 	{
 		return a_fire && IsOrange(a_light) ? CoolTint::kEmber : CoolTint::kGrey;

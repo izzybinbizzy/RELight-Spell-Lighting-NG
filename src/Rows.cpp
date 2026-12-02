@@ -2,19 +2,17 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
-// A row of small lights along each bolt, flame spray and cone our data lights - Illuminated's row (its StreamLights.cpp), as
-// HIS ANSWERS 2026-10-20 asked for both mods: checklist 140, "if you plain out cannot make part 1 of 140 to happen then revert
-// to this as a backup plan" (one stretched light cannot be drawn inside our mods), then "Looks good. Do the flame sprays and
-// cones in Illuminated first, then RELight", and 146 / 147 closed: "for now its the 12 or however many point lights you ended
-// up using". The projectile wears its own light at its own size (Streams.cpp); the row lights its length - lights no farther
+// A row of small lights along each bolt, flame spray and cone our data lights - Illuminated's row (its StreamLights.cpp):
+// one stretched light cannot be drawn inside our mods.
+// The projectile wears its own light at its own size (Streams.cpp); the row lights its length - lights no farther
 // apart than BeamRow::kSpacing, laid again every frame to where its art ends, where it hit something, or its range (BeamRow.h, the
 // same file as Illuminated's). Off on Performance (his Quality / Performance order of 2026-10-20), with All lights off, with
 // its option switched off. With Dynamic Lighting on the row
 // flickers (BeamRow::Flicker; under Realistic in its spell's shape, BeamRow::Pulsing), held under its cap so the peak can
 // swing (BeamRow::Steady); with it off it holds still.
-// Truman's call after the Lightning Bolt freeze still stands for the loader threads: the Load3D hook only QUEUES the
-// projectile (QueueRow, any thread); every light is made, moved and taken off here on the main thread (UpdateRows, in the
-// player update).
+// Truman's call after the Lightning Bolt freeze still stands for the loader threads: the Load3D hook only notes the
+// projectile and the player update queues it (Hooks.cpp TakeMagicLoads, QueueRow); every light is made, moved and taken off here
+// on the main thread (UpdateRows, in the player update).
 //
 // CREDIT: a light cloned from one master light, marked as moving and handed to the shadow scene node - ReLight by Truman
 // (github.com/TrumanGIT/ReLight, GPL-3.0-or-later, used with his permission), as Held.cpp MakeOwnLight.
@@ -42,20 +40,20 @@ namespace Plugin
 			RE::NiPointer<RE::TESObjectREFR>        ref;
 			const RowRecipe*                        recipe{ nullptr };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			const RE::NiColor*                      tint{ nullptr };  // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
-			std::uint32_t                           tintEpoch{ 0 };   // an art pick changed in the menu: the tint is read again
+			std::optional<RE::NiColor>              tint;            // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
+			std::uint32_t                           tintEpoch{ 0 };  // an art pick changed in the menu: the tint is read again
 		};
 		std::unordered_map<const RE::NiAVObject*, Live> gLive;  // main thread
 		std::size_t                                     gLights = 0;
 		std::size_t                                     gMade = 0;
 		std::mutex                                      gQueueLock;
-		std::vector<RE::NiPointer<RE::TESObjectREFR>>   gQueue;               // what a loader thread loaded, for the next frame (under gQueueLock)
+		std::vector<RE::FormID>                         gQueue;               // projectiles loaded this frame, by form id, for the next (under gQueueLock)
 		std::atomic<bool>                               gRowsAwake{ false };  // set under gQueueLock, so a load is never missed as the pass goes to sleep
 		// a projectile whose row a switch took off while it still flies (Performance, All lights off, its option, the light
 		// cap): hung again when the rows come back, or a held stream stays bare until the next cast (main thread)
 		std::vector<RE::NiPointer<RE::TESObjectREFR>> gParked;
 
-		// a cone's cloud (his checklist 235): its art leaves world-space particles along the path, so its one light hangs in the
+		// a cone's cloud: its art leaves world-space particles along the path, so its one light hangs in the
 		// node the cone hangs in - which stays when the cone's 3D goes - and is moved there every frame (main thread)
 		struct Cloud
 		{
@@ -368,7 +366,7 @@ namespace Plugin
 			const auto* proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
 			const auto  own = spell ? Fade::Items::ChoiceColor(spell->GetFormID()) : std::nullopt;
-			// a spray of a nature kind switched off wears no row either (his answer 2026-11-22)
+			// a spray of a nature kind switched off wears no row either
 			return (own && own->red <= 0.0f && own->green <= 0.0f && own->blue <= 0.0f) ||
 			       (a_ref && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(a_ref->GetBaseObject())));
 		}
@@ -394,9 +392,8 @@ namespace Plugin
 			const auto most = isl ? kMostPerRow : static_cast<std::size_t>(BeamRow::PlainLights());
 			const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), recipe->second.reach, kRowHeight);
 			const auto n = (std::min)(want.size(), kMostRowLights - gLights);
-			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {} };
-			live.tint = TintOf(base);
-			live.tintEpoch = TintEpoch();
+			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {}, TintOf(base),
+				TintEpoch() };
 			for (std::size_t i = 0; i < n; ++i) {
 				auto* light = LightKit::CloneLight();
 				if (!light) {
@@ -481,7 +478,7 @@ namespace Plugin
 				BeamRow::Lay(row, length, static_cast<int>(live.lights.size()), rec.reach, kRowHeight);
 				if (live.tintEpoch != epoch) {
 					const auto* base = live.ref ? live.ref->GetBaseObject() : nullptr;
-					live.tint = base ? TintOf(base) : nullptr;
+					live.tint = base ? TintOf(base) : std::nullopt;
 					live.tintEpoch = epoch;
 				}
 				// no tint of its own: the shared copy's color now, which a menu pick may have changed (RecolorStreamLights)
@@ -548,8 +545,10 @@ namespace Plugin
 		if (!base || !gRecipes.contains(base->GetFormID())) {
 			return;
 		}
+		// by its form id: no note of ours keeps a projectile alive, and the next frame looks it up as it is then (released, or of a
+		// world a save load replaced: nothing, or the live projectile that took its id, judged like any other)
 		std::lock_guard l{ gQueueLock };
-		gQueue.emplace_back(a_ref);  // held by its refcount; no handle made on a loader thread
+		gQueue.push_back(a_ref->GetFormID());
 		gRowsAwake.store(true, std::memory_order_relaxed);
 	}
 
@@ -559,12 +558,29 @@ namespace Plugin
 		if (!gRowsAwake.load(std::memory_order_relaxed)) {
 			return;
 		}
-		const LightKit::Cost::Pass                    pass{ 9, "rows" };
-		auto*                                         scene = LightKit::Scene();
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> queued;
+		const LightKit::Cost::Pass pass{ 9, "rows" };
+		auto*                      scene = LightKit::Scene();
+		// main thread; swapped with the queue, so neither list's storage is made again each frame. Each id is looked up now: only a live
+		// projectile whose base still wears a row and whose 3D is in the world is held, for this frame
+		static std::vector<RE::FormID> ids;
+		ids.clear();
 		{
 			std::lock_guard l{ gQueueLock };
-			queued.swap(gQueue);
+			ids.swap(gQueue);
+		}
+		std::vector<RE::NiPointer<RE::TESObjectREFR>> queued;
+		queued.reserve(ids.size());
+		for (const auto id : ids) {
+			RE::NiPointer<RE::TESObjectREFR> ref(RE::TESForm::LookupByID<RE::TESObjectREFR>(id));
+			const auto*                      base = ref ? ref->GetBaseObject() : nullptr;
+			if (!base || !gRecipes.contains(base->GetFormID())) {
+				continue;
+			}
+			// a cone goes to its cloud's wait even before its 3D is in the world (gCloudWait tries it again); the rest need it there now
+			const auto* root = ref->Get3D();
+			if (CloudRecipe(ref.get()) || (root && root->parent)) {
+				queued.push_back(std::move(ref));
+			}
 		}
 		// a cone's cloud light is the spell's one light: hung on Performance too (CloudOn), never parked - tried again while it waits
 		std::erase_if(queued, [](const auto& a_ref) {
@@ -597,6 +613,7 @@ namespace Plugin
 				}
 			}
 		}
+		queued.clear();  // its references let go now: the pass may sleep before the next frame comes round
 		// only what still flies stays parked: a long stretch on Performance would otherwise keep every spray projectile
 		std::erase_if(gParked, [](const auto& a_ref) {
 			const auto* root = a_ref ? a_ref->Get3D() : nullptr;

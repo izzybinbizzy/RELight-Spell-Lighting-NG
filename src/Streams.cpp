@@ -10,6 +10,7 @@
 // would double them); a beam record's other users (a lightning arrow, a shock explosion ...) wear a plain copy - the light
 // they had - made the same way, so they keep it even where RE::Light is set to switch off game lights it has no config for.
 
+#include "Fade.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -199,11 +200,32 @@ namespace Plugin
 				looks[l] = &look;
 			}
 		}
-		std::size_t sprays = 0, bolts = 0, failed = 0, dark = 0, looked = 0;
+		std::size_t sprays = 0, bolts = 0, failed = 0, dark = 0, looked = 0, creature = 0;
 		const auto  n = ForEachLightField(*dh, [&](const RE::BGSProjectile* a_proj, RE::TESObjectLIGH*& a_light) {
 			const bool sprayRecord = a_light && gSpraySet.contains(a_light);
 			if (!a_light || (!sprayRecord && !beams.contains(a_light))) {
 				return false;
+			}
+			// a spray or bolt only creatures cast gets no row and wears a plain copy of the light it had: the record itself would take
+			// RE::Light's raised config of ours. Every creature light is Creatures'
+			if (CreatureProjectile(a_proj)) {
+				++creature;
+				auto [it, fresh] = plainOf.try_emplace(a_light, nullptr);
+				if (fresh) {
+					it->second = CopyOf(a_light);
+					if (it->second) {
+						gPlain.insert(it->second);
+					} else {
+						// no harmless way round a copy that cannot be made: the record stays, and RE::Light's config of ours lights it
+						++failed;
+						SKSE::log::warn("[STREAM-CREATURE] {} | no plain copy of its light could be made: our raised light shows on it", Fade::Label(a_proj));
+					}
+				}
+				if (!it->second) {
+					return false;
+				}
+				a_light = it->second;
+				return true;
 			}
 			// a spray (flamethrower or cone) on a spray record, or a beam our data lights: its own raised copy
 			const bool spray = a_proj && sprayRecord && (a_proj->IsFlamethrower() || a_proj->IsCone());
@@ -308,6 +330,7 @@ namespace Plugin
 		if (clouds) {
 			SKSE::log::info("stream lights: {} cone(s) hold one light where their cloud is", clouds);
 		}
+		SKSE::log::info("stream lights: {} spray / bolt projectile(s) only creatures fire wear a plain copy of their own light, no row (Creatures')", creature);
 		SKSE::log::info("stream lights: {} of their own light copies wear Illuminated's look for that light ({})", looked,
 			InverseSquare() ? "inverse square" : "made plain - no inverse square shader");
 		SKSE::log::info(

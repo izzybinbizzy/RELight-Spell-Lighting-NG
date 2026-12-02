@@ -25,16 +25,23 @@
 #	define NOMINMAX  // the build defines it too (xmake.lua)
 #endif
 #include "Fade.h"
+#include "NoteRing.h"
 #include "Plugin.h"
 
 #include <Windows.h>  // VirtualQuery, GetModuleHandleExW: whose code a VR call site's call leads into
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -44,6 +51,38 @@ namespace
 	// every spell light the game made through the hooked call sites, so the passes below can find it again. Main thread only. Plain
 	// pointers: Keep.cpp holds each light, and ForgetSpellLights drops it here before it is freed
 	std::unordered_set<RE::NiLight*> gMagicLights;
+
+	// the light a spell-light hook made, found again on the main thread under the reference it was made for (by its form id), from the
+	// node it was hung at (by name) - so no task of ours holds a light or a caster: one the game let go before the task ran, or of a
+	// world a save load replaced, is simply not there (the audit's RL8). Both views of an actor are looked at
+	[[nodiscard]] RE::NiPointer<RE::NiLight> FindMadeLight(RE::FormID a_owner, const std::string& a_node, const RE::NiLight* a_made)
+	{
+		auto*                      ref = a_owner ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_owner) : nullptr;
+		RE::NiPointer<RE::NiLight> found;
+		const auto                 search = [&](RE::NiAVObject* a_from) {
+			RE::BSVisit::TraverseScenegraphLights(a_from, [&](RE::NiPointLight* a_light) {
+				if (a_light != a_made) {
+					return RE::BSVisit::BSVisitControl::kContinue;
+				}
+				found.reset(a_light);
+				return RE::BSVisit::BSVisitControl::kStop;
+			});
+		};
+		for (const bool firstPerson : { false, true }) {
+			auto* root = ref && !found ? ref->Get3D(firstPerson) : nullptr;
+			if (!root) {
+				continue;
+			}
+			// the named node first; a name two nodes share (each hand art's AttachLight) can lead to the other one, so then the whole tree
+			if (auto* from = !a_node.empty() ? root->GetObjectByName(RE::BSFixedString(a_node.c_str())) : nullptr) {
+				search(from);
+			}
+			if (!found) {
+				search(root);
+			}
+		}
+		return found;
+	}
 
 	// "Hand lights for - Everyone nearby": every other caster's casting light, its caster, and whether it is kept out now - out
 	// while the caster is far, back when near, out again when far (Illuminated's ApplyHandBudget). Main thread only; plain
@@ -167,7 +206,7 @@ namespace
 	std::mutex                       gHerShadowLock;
 	std::atomic<bool>                gHerShadowsAny{ false };  // set when one joins; the pass clears it when none is left
 	std::unordered_set<RE::NiLight*> gHerShadows;
-	std::unordered_set<RE::NiLight*> gShadowsBetween;  // the casters moved between her hands; main thread only
+	std::unordered_set<RE::NiLight*> gShadowsBetween;  // the casters moved between her hands or out of her torso; main thread only
 
 	// a hand light that shows; faded to nothing (the off choice) or put out by a switch, its hand counts as unlit
 	[[nodiscard]] bool Shows(RE::NiLight* a_light) { return a_light->GetLightRuntimeData().fade > 0.0f && !Plugin::WantedDark(a_light); }
@@ -228,26 +267,43 @@ namespace
 			return;
 		}
 		const LightKit::Cost::Pass pass{ 10, "her shadow, promoted hands" };
-		// her two hands are paired per skeleton: a first-person hand never pairs with a third-person one
-		const auto rootOf = [](RE::NiAVObject* a_node) {
-			while (a_node->parent) {
-				a_node = a_node->parent;
+		// her two hands are paired per skeleton, found by walking up from the hand to one of her two 3D roots: a first-person hand
+		// never pairs with a third-person one, and the other hand is searched in her own skeleton, never the scene (an NPC's node)
+		const auto under = [](const RE::NiAVObject* a_node, const RE::NiAVObject* a_root) {
+			for (; a_node && a_root; a_node = a_node->parent) {
+				if (a_node == a_root) {
+					return true;
+				}
 			}
-			return a_node;
+			return false;
 		};
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		auto* body = player ? player->Get3D(false) : nullptr;
+		auto* firstBody = player ? player->Get3D(true) : nullptr;
 		for (auto* light : lights) {
 			auto* node = MagicNodeOf(light);
 			if (!node) {
 				continue;
 			}
+			auto*       skeleton = under(node, body) ? body : under(node, firstBody) ? firstBody :
+			                                                                           nullptr;
 			const bool  left = std::string_view(node->name.c_str()).contains("L MagicNode");
 			const auto* strings = RE::FixedStrings::GetSingleton();
-			auto*       other = strings ? rootOf(node)->GetObjectByName(left ? strings->npcRMagicNode : strings->npcLMagicNode) : nullptr;
+			auto*       other = strings && skeleton ? skeleton->GetObjectByName(left ? strings->npcRMagicNode : strings->npcLMagicNode) : nullptr;
 			const bool  both = !Plugin::ShadowFromEachHand() && other && std::ranges::any_of(lights, [other](RE::NiLight* a_l) {
 				return MagicNodeOf(a_l) == other && Shows(a_l);
 			});
 			if (both) {
 				MoveTo(light, (node->world * LightKit::kHandPoint + other->world * LightKit::kHandPoint) * 0.5f);
+				gShadowsBetween.insert(light);
+				continue;
+			}
+			// its own hand's place, out of her torso when an animation holds the hand against it (her third-person hands only: the
+			// first-person arms are not where that torso is)
+			const auto palm = node->world * LightKit::kHandPoint;
+			const auto out = skeleton && skeleton == body ? LightKit::OutOfBody(body, palm) : palm;
+			if (out.GetDistance(palm) > 0.01f) {
+				MoveTo(light, out);
 				gShadowsBetween.insert(light);
 			} else if (gShadowsBetween.erase(light) > 0) {
 				OutOfThePalm(netimmerse_cast<RE::NiPointLight*>(light), light->parent);
@@ -300,11 +356,36 @@ namespace
 		const LightKit::Cost::Pass            pass{ 10, "her shadow, promoted hands" };
 		static std::vector<RE::NiPointLight*> between;
 		between.clear();
+		auto* body = player->Get3D(false);
 		for (const bool first : { false, true }) {
 			auto* root = player->Get3D(first);
 			auto* left = root ? root->GetObjectByName(strings->npcLMagicNode) : nullptr;
 			auto* right = root ? root->GetObjectByName(strings->npcRMagicNode) : nullptr;
-			if (Plugin::ShadowFromEachHand() || !left || !right || !HasHandLight(left) || !HasHandLight(right)) {
+			if (!left || !right) {
+				continue;
+			}
+			if (Plugin::ShadowFromEachHand()) {
+				// the first-person arms are not where her third-person torso is: only that view's lights are kept out of it
+				if (first) {
+					continue;
+				}
+				// each hand's lights at its own palm, out of her torso when an animation holds the hand against it
+				for (auto* any : gMagicLights) {
+					auto*       light = netimmerse_cast<RE::NiPointLight*>(any);
+					const auto* node = light ? MagicNodeOf(light) : nullptr;
+					if (!node || (node != left && node != right)) {
+						continue;
+					}
+					const auto palm = node->world * LightKit::kHandPoint;
+					const auto out = LightKit::OutOfBody(body, palm);
+					if (out.GetDistance(palm) > 0.01f) {
+						MoveTo(light, out);
+						between.push_back(light);
+					}
+				}
+				continue;
+			}
+			if (!HasHandLight(left) || !HasHandLight(right)) {
 				continue;
 			}
 			const auto point = (left->world * LightKit::kHandPoint + right->world * LightKit::kHandPoint) * 0.5f;
@@ -325,6 +406,135 @@ namespace
 		gPromotedBetween.assign(between.begin(), between.end());
 	}
 
+	// what the spell-light hook knew about a light it made: an address and ids only, never a held object
+	struct MadeNote
+	{
+		RE::NiLight*    address{ nullptr };
+		RE::FormID      owner{ 0 };
+		std::string     node;
+		std::string     key;
+		bool            ours{ false };
+		RE::FormID      budgetCaster{ 0 };
+		bool            distant{ false };
+		Pulse::Kind     kind{ Pulse::Kind::kNone };
+		Plugin::Dressed dressed{};
+		bool            pending{ false };
+		bool            isHand{ false };
+		bool            left{ false };
+		bool            herShadow{ false };
+		int             waited{ 0 };  // player updates it has waited for its owner's stored 3D (SettleWaitingMade)
+	};
+
+	// a light made before its owner's 3D was stored (a background load: the hook ran on a loader thread), waiting for that store,
+	// which TakeMagicLoads sees. Main thread; at most kMadeWaiting, the oldest let go first
+	std::vector<MadeNote> gMadeWaiting;
+	constexpr std::size_t kMadeWaiting = 64;
+
+	// its hold on the light budget ends: taken, or let go unfound
+	void EndPending(const MadeNote& a_note)
+	{
+		if (a_note.pending) {
+			std::lock_guard lock(gBudgetPendingLock);
+			gBudgetPending.erase(a_note.address);
+		}
+	}
+
+	// main thread: the light found under its owner and noted - its budget and, once Keep.cpp holds it, her shadow twin's pairing;
+	// false while it is not there
+	bool TakeMadeLight(const MadeNote& a_note)
+	{
+		RE::NiPointer<RE::NiLight> light;
+		LightKit::Guarded("spell light task", [&]() {
+			light = FindMadeLight(a_note.owner, a_note.node, a_note.address);
+			if (!light) {
+				return;
+			}
+			auto*     caster = a_note.isHand ? RE::TESForm::LookupByID<RE::Actor>(a_note.owner) : nullptr;
+			const int nature = caster ? Plugin::NatureOfHand(caster, a_note.left) : -1;
+			NoteMagicLight(light, a_note.key, a_note.ours, a_note.key.empty() ? Pulse::Kind::kNone : a_note.kind, a_note.dressed, nature);
+			if (a_note.budgetCaster != 0 && gMagicLights.contains(light.get())) {
+				gBudgetLights[light.get()] = { a_note.budgetCaster, a_note.distant };
+			}
+			// her shadow twin joins the pairing only once it is kept; one let go before this is never named
+			if (a_note.herShadow && gMagicLights.contains(light.get())) {
+				std::lock_guard lock(gHerShadowLock);
+				gHerShadows.insert(light.get());
+				gHerShadowsAny.store(true, std::memory_order_relaxed);
+			}
+		});
+		return light != nullptr;
+	}
+
+	// the owner is there and its 3D is not stored yet: a background load the game stores later on the main thread
+	[[nodiscard]] bool OwnerNotStored(RE::FormID a_owner)
+	{
+		auto* ref = a_owner ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_owner) : nullptr;
+		return ref && !ref->Get3D(false) && !ref->Get3D(true);
+	}
+
+	// main thread: a made light's note, taken now, kept until its owner's 3D is stored, or let go
+	void SettleMadeLight(MadeNote a_note)
+	{
+		if (TakeMadeLight(a_note)) {
+			EndPending(a_note);
+			return;
+		}
+		if (!OwnerNotStored(a_note.owner)) {
+			EndPending(a_note);  // the game let it go before this ran, or its world went with a save load: nothing to note
+			return;
+		}
+		// the place is made here, not each frame: waiting notes whose owner is gone or stored meanwhile settle first
+		std::erase_if(gMadeWaiting, [](const MadeNote& a_waiting) {
+			if (OwnerNotStored(a_waiting.owner)) {
+				return false;
+			}
+			TakeMadeLight(a_waiting);
+			EndPending(a_waiting);
+			return true;
+		});
+		if (gMadeWaiting.size() >= kMadeWaiting) {
+			EndPending(gMadeWaiting.front());
+			gMadeWaiting.erase(gMadeWaiting.begin());
+		}
+		gMadeWaiting.push_back(std::move(a_note));
+	}
+
+	// player update, only while a note waits: a character's queued store is announced by nothing (TakeMagicLoads sees only magic
+	// objects), so each note looks again for its owner's stored 3D, taken once it is there, let go after kStoreWaitsMade updates
+	void SettleWaitingMade()
+	{
+		if (gMadeWaiting.empty()) {
+			return;
+		}
+		constexpr int kStoreWaitsMade = 30;
+		std::erase_if(gMadeWaiting, [](MadeNote& a_waiting) {
+			if (OwnerNotStored(a_waiting.owner)) {
+				if (++a_waiting.waited < kStoreWaitsMade) {
+					return false;
+				}
+			} else {
+				TakeMadeLight(a_waiting);
+			}
+			EndPending(a_waiting);
+			return true;
+		});
+	}
+
+	// TakeMagicLoads: this owner's 3D is stored now (or never will be): its waiting notes are taken or let go
+	void SettleWaitingFor(RE::FormID a_owner, bool a_stored)
+	{
+		std::erase_if(gMadeWaiting, [a_owner, a_stored](const MadeNote& a_waiting) {
+			if (a_waiting.owner != a_owner) {
+				return false;
+			}
+			if (a_stored) {
+				TakeMadeLight(a_waiting);
+			}
+			EndPending(a_waiting);
+			return true;
+		});
+	}
+
 	// the spell-light call, at every hooked site; a_next is what that site called before us (the game's function, or another
 	// plugin's hook - RE::Light's)
 	RE::NiPointLight* MakeMagicLight(const REL::Relocation<MagicLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref,
@@ -340,20 +550,15 @@ namespace
 		// a casting light it has no config for (an in-memory record can have none)
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
 		RE::NiPointLight*   made = nullptr;
-		Plugin::Dressed     dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
+		Plugin::Dressed     dressed{};          // what a hand light's dress wrote: its Brightness bases (the task carries them)
+		bool                herShadow = false;  // noted in the task, once Keep.cpp holds the light: never a raw pointer before that
 		if (hand) {
 			// her own hand lights cast shadows with the optional Bottled Shaders shadow download; with both hands lit
 			// PlaceHerShadow puts them at one point, so she throws one shadow
 			const bool hers = a_ref && a_ref->IsPlayerRef() && Plugin::ShadowPatch();
 			auto*      use = hers ? Plugin::ShadowTwinOf(a_light) : a_light;
 			made = netimmerse_cast<RE::NiPointLight*>(use->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
-			if (hers && use != a_light && made) {
-				LightKit::Guarded("her shadow light", [made]() {
-					std::lock_guard lock(gHerShadowLock);
-					gHerShadows.insert(made);
-					gHerShadowsAny.store(true, std::memory_order_relaxed);
-				});
-			}
+			herShadow = hers && use != a_light && made;
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
 		} else if (Plugin::IsOurLight(a_light)) {
@@ -370,7 +575,8 @@ namespace
 		// 64th light, let go of lights nothing else held - so a light could be FREED on a loader thread while the game's
 		// threads walked the scene. RE::Light's own hook keeps nothing (it marks the light and returns); ours now hands
 		// the light to the main thread (an SKSE task, Truman's route for main-thread work), where every list of ours is
-		// filled and emptied. The task holds the light until then, and lets go of it on the main thread too.
+		// filled and emptied. The task holds nothing: it finds the light again under its owner (FindMadeLight), or waits for the
+		// owner's stored 3D (TakeMagicLoads) when a background load has not stored it yet.
 		if (made) {
 			LightKit::Guarded("spell light", [&]() {
 				const bool ours = hand || Plugin::IsSprayLight(a_light) || Plugin::IsStreamObject(a_ref);
@@ -398,26 +604,24 @@ namespace
 						std::lock_guard lock(gBudgetPendingLock);
 						gBudgetPending.insert(made);
 					}
-					// the caster held by its refcount: its hand's spell (and so its nature kind) is read on the main thread
-					tasks->AddTask([light = RE::NiPointer<RE::NiLight>(made), key = hand ? hand->key : std::string{}, ours, budgetCaster, distant, kind, dressed, pending,
-									   caster = RE::NiPointer<RE::TESObjectREFR>(hand ? a_ref : nullptr), left]() {
-						LightKit::Guarded("spell light task", [&]() {
-							const int nature = caster ? Plugin::NatureOfHand(caster->As<RE::Actor>(), left) : -1;
-							NoteMagicLight(light, key, ours, key.empty() ? Pulse::Kind::kNone : kind, dressed, nature);
-							if (budgetCaster != 0 && gMagicLights.contains(light.get())) {
-								gBudgetLights[light.get()] = { budgetCaster, distant };
-							}
-						});
-						LightKit::Guarded("spell light pending", [&]() {
-							if (pending) {
-								std::lock_guard lock(gBudgetPendingLock);
-								gBudgetPending.erase(light.get());
-							}
-							if (!gMagicLights.contains(light.get())) {  // let go before the main thread came round: never kept
-								std::lock_guard lock(gHerShadowLock);
-								gHerShadows.erase(light.get());
-							}
-						});
+					// nothing held: the light's address (never read through until FindMadeLight finds it live), its owner's form id and
+					// the name of the node it hangs at; the main thread finds it again under that owner and reads the hand's spell (its
+					// nature kind) off the caster it looks up - or waits for the owner's stored 3D (SettleMadeLight)
+					MadeNote note{ .address = made,
+						.owner = a_ref ? a_ref->GetFormID() : 0,
+						.node = a_node && a_node->name.c_str() ? a_node->name.c_str() : "",
+						.key = hand ? hand->key : std::string{},
+						.ours = ours,
+						.budgetCaster = budgetCaster,
+						.distant = distant,
+						.kind = kind,
+						.dressed = dressed,
+						.pending = pending,
+						.isHand = hand != nullptr,
+						.left = left,
+						.herShadow = herShadow };
+					tasks->AddTask([note = std::move(note)]() mutable {
+						LightKit::Guarded("spell light settle", [&]() { SettleMadeLight(std::move(note)); });
 					});
 				}
 			});
@@ -437,43 +641,38 @@ namespace
 		static inline REL::Relocation<MagicLightFn> func;
 	};
 
+	// the projectiles, explosions and hazards whose 3D came in since the last player update: only their ids, noted on the game's
+	// loader threads (no task, no hold on the reference there - the 720 rule), read on the main thread by TakeMagicLoads
+	enum class LoadKind : std::uint8_t
+	{
+		kProjectile,
+		kExplosion,
+		kHazard
+	};
+	// form id << 8 | kind + 1 (never 0); no lock and no allocation on the loader threads (the plugin framework 7a, Threads)
+	NoteRing<256> gMagicLoads;
+	// how each kind's 3D comes in: [kind][background load][on the main thread], read through devbench (inspect kind=relight
+	// "magicLoadWays"). A synchronous load stores its 3D inside Load3D on its caller's thread (TESObjectREFR::Load3D 19727 +0x21C);
+	// if it never runs off the main thread, the game's main-thread store sites can take the place of the ring
+	std::array<std::atomic<std::uint32_t>, 12> gLoadWays{};
+	std::atomic<std::uint32_t>                 gMainThread{ 0 };
+
 	template <class T>
 	struct Load3D
 	{
 		static RE::NiAVObject* thunk(T* a_this, bool a_backgroundLoading)
 		{
 			auto* root = func(a_this, a_backgroundLoading);
-			auto* tasks = root ? SKSE::GetTaskInterface() : nullptr;
-			if (!tasks) {
-				return root;
-			}
-			LightKit::Guarded("3D load", [&]() {
-				// only noted here (this may be a loader thread): the root and the reference held by their refcounts, every read of the game in
-				// the task, on the main thread (an event sink only notes). A switched-off option's RE::Light light may show for that one frame
-				tasks->AddTask([held = RE::NiPointer<RE::NiAVObject>(root), ref = RE::NiPointer<RE::TESObjectREFR>(a_this)]() {
-					LightKit::Guarded("3D load task", [&]() {
-						auto* self = static_cast<T*>(ref.get());
-						if (!self || !held) {
-							return;
-						}
-						if constexpr (std::is_same_v<T, RE::Hazard> || std::is_same_v<T, RE::Explosion>) {
-							// before the cull asks: a plain NiNode root (Frost's and Storms' walls) is stored with no reference on its tree
-							Plugin::NotePlainRoot(held.get(), self);
-						}
-						std::size_t option = Plugin::kNone;
-						if (auto culled = Plugin::CullOptionLightsUnder(held.get(), option); !culled.empty()) {
-							Plugin::AdoptOptionLights(option, culled);
-						}
-						Plugin::NoteSweep(Plugin::SweepWhy::kMagicObject);
-						if constexpr (std::is_same_v<T, RE::Hazard>) {
-							Plugin::NoteOptionsLook();  // RE::Light may have hung a twin light on it (Options.cpp TwinNet)
-						}
-						if constexpr (std::is_base_of_v<RE::Projectile, T>) {
-							Plugin::QueueRow(self);  // a bolt / spray / cone our data lights: its row of lights (Rows.cpp)
-						}
-					});
+			if (root) {
+				LightKit::Guarded("3D load", [a_this, a_backgroundLoading]() {
+					constexpr LoadKind kind = std::is_same_v<T, RE::Hazard>    ? LoadKind::kHazard :
+					                          std::is_same_v<T, RE::Explosion> ? LoadKind::kExplosion :
+					                                                             LoadKind::kProjectile;
+					const bool         main = ::GetCurrentThreadId() == gMainThread.load(std::memory_order_relaxed);
+					gLoadWays[static_cast<std::size_t>(kind) * 4 + (a_backgroundLoading ? 2 : 0) + (main ? 1 : 0)].fetch_add(1, std::memory_order_relaxed);
+					gMagicLoads.Note((static_cast<std::uint64_t>(a_this->GetFormID()) << 8) | (static_cast<std::uint64_t>(kind) + 1));
 				});
-			});
+			}
 			return root;
 		}
 		// and out: a light kept for it stays in the scene until the sweep lets go, and no other moment announces its end. Its own vtable's
@@ -499,6 +698,124 @@ namespace
 		}
 	};
 
+	// a background load returns its 3D before the game stores it on the main thread (13005 / 13015): its note waits this many player
+	// updates for the stored 3D, then is let go
+	constexpr int kStoreWaits = 30;
+
+	struct MagicLoad
+	{
+		RE::FormID id{ 0 };
+		LoadKind   kind{ LoadKind::kProjectile };
+		int        waited{ 0 };
+	};
+	// main thread: noted, its 3D not stored yet (TakeMagicLoads); the old game's let go at a load (DropWaitingLoads)
+	std::vector<MagicLoad> gLoadsWaiting;
+
+	// the noted kind still names this reference: a temporary reference's form id can pass to another object between two updates
+	[[nodiscard]] bool StillOfKind(RE::TESObjectREFR* a_ref, LoadKind a_kind)
+	{
+		switch (a_kind) {
+		case LoadKind::kHazard:
+			return a_ref->As<RE::Hazard>() != nullptr;
+		case LoadKind::kExplosion:
+			return a_ref->As<RE::Explosion>() != nullptr;
+		default:
+			return a_ref->As<RE::Projectile>() != nullptr;
+		}
+	}
+
+	// a reference's magic kind, for the loaded cells' walk after a lost note; none for anything else
+	[[nodiscard]] std::optional<LoadKind> KindOf(RE::TESObjectREFR* a_ref)
+	{
+		if (!a_ref) {
+			return std::nullopt;
+		}
+		if (a_ref->As<RE::Hazard>()) {
+			return LoadKind::kHazard;
+		}
+		if (a_ref->As<RE::Explosion>()) {
+			return LoadKind::kExplosion;
+		}
+		if (a_ref->As<RE::Projectile>()) {
+			return LoadKind::kProjectile;
+		}
+		return std::nullopt;
+	}
+
+	// main thread, the player update: each magic object noted by Load3D, read off its reference now. One gone already needs nothing;
+	// a switched-off option's RE::Light light may have shown for the frame between
+	void TakeMagicLoads()
+	{
+		if (!gMagicLoads.Armed() && gLoadsWaiting.empty()) {
+			return;
+		}
+		static std::vector<MagicLoad> loads;  // main thread; its storage kept between frames
+		loads.clear();
+		loads.swap(gLoadsWaiting);
+		const bool lost = gMagicLoads.Drain([](std::uint64_t a_note) {
+			loads.push_back({ static_cast<RE::FormID>(a_note >> 8), static_cast<LoadKind>((a_note & 0xFF) - 1), 0 });
+		});
+		if (lost) {
+			// more loads in one frame than the ring holds: a lost hazard's or explosion's plain root has no owner but the one noted
+			// here, and a lost projectile no row, so every magic object of the loaded cells is taken as noted (one walk, only on a
+			// loss; a row, cloud or cull already made is not made twice)
+			if (auto* tes = RE::TES::GetSingleton()) {
+				std::unordered_set<RE::FormID> noted;
+				for (const auto& load : loads) {
+					noted.insert(load.id);
+				}
+				tes->ForEachReference([&noted](RE::TESObjectREFR* a_ref) {
+					// a projectile with no 3D yet is taken too: a lost note is mostly a background load whose 3D is stored a few updates on
+					if (const auto kind = KindOf(a_ref); kind && noted.insert(a_ref->GetFormID()).second) {
+						loads.push_back({ a_ref->GetFormID(), *kind, 0 });
+					}
+					return RE::BSContainer::ForEachResult::kContinue;
+				});
+			}
+			Plugin::NoteOptionsLook();
+			static bool told = false;
+			if (!told) {
+				told = true;
+				SKSE::log::warn("magic loads: more 3D loads in one frame than the note ring holds; the loaded cells' magic objects are read instead");
+			}
+		}
+		const LightKit::Cost::Pass pass{ 3, "magic loads" };
+		for (const auto& [id, kind, waited] : loads) {
+			auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+			if (!ref || !StillOfKind(ref, kind)) {
+				SettleWaitingFor(id, false);
+				continue;
+			}
+			auto* root = ref->Get3D();
+			if (!root) {
+				if (waited < kStoreWaits) {
+					gLoadsWaiting.push_back({ id, kind, waited + 1 });
+				} else {
+					SettleWaitingFor(id, false);
+				}
+				continue;
+			}
+			// the lights its spell-light hook made before this store are noted now
+			SettleWaitingFor(id, true);
+			if (kind != LoadKind::kProjectile) {
+				// before the cull asks: a plain NiNode root (Frost's and Storms' walls) is stored with no reference on its tree
+				Plugin::NotePlainRoot(root, ref);
+			}
+			std::size_t option = Plugin::kNone;
+			if (auto culled = Plugin::CullOptionLightsUnder(root, option); !culled.empty()) {
+				Plugin::AdoptOptionLights(option, culled);
+			}
+			Plugin::NoteSweep(Plugin::SweepWhy::kMagicObject);
+			if (kind == LoadKind::kHazard) {
+				Plugin::NoteOptionsLook();  // RE::Light may have hung a twin light on it (Options.cpp TwinNet)
+			}
+			if (kind == LoadKind::kProjectile) {
+				Plugin::QueueRow(ref);  // a bolt / spray / cone our data lights: its row of lights (Rows.cpp)
+			}
+		}
+		loads.clear();
+	}
+
 	struct PlayerUpdate
 	{
 		static void thunk(RE::PlayerCharacter* a_this, float a_delta)
@@ -508,6 +825,9 @@ namespace
 				// each pass times itself after its own early return (LightKit::Cost::Pass)
 				// first: every list forgets the lights that left the game since the last frame, and they are freed
 				Plugin::SweepKeptLights();
+				Plugin::TakeBodyNotes();  // the bodies that came or went on the game's loader threads (Events.cpp)
+				TakeMagicLoads();         // the projectiles, explosions and hazards that loaded on those threads
+				SettleWaitingMade();      // spell lights made before their character's 3D was stored, while any wait
 				UpdateBudgetLights();
 				Plugin::UpdateOptionLights();
 				HoldBudgetLightsOut();
@@ -575,19 +895,25 @@ namespace
 		}
 	};
 
-	// a shader effect taken off the game's list by this call is never marked finished (a temporary-effects clear): the body lights look again. Flags only
+	// every art leaving the game's list passes this call (a finished one the same frame, the exe's 41463; a shader one in a
+	// temporary-effects clear is never marked finished): the body lights look again, so between looks they read only live art. Flags only
+	template <class T>
 	struct ArtDetach
 	{
-		static void thunk(RE::ShaderReferenceEffect* a_this)
+		static void thunk(T* a_this)
 		{
-			Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
+			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
+				Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
+				// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
+				LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
+			}
 			Plugin::NoteArtStarted();
 			func(a_this);
 		}
 		static inline REL::Relocation<decltype(thunk)> func;
 		static void                                    Install()
 		{
-			func = REL::Relocation<std::uintptr_t>(RE::ShaderReferenceEffect::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
+			func = REL::Relocation<std::uintptr_t>(T::VTABLE[0]).write_vfunc(0x27, thunk);  // BSTempEffect::Detach
 		}
 	};
 
@@ -769,7 +1095,9 @@ namespace
 		EffectUpdate<RE::ModelReferenceEffect>::Install();
 		ArtInit<RE::ShaderReferenceEffect>::Install();
 		ArtInit<RE::ModelReferenceEffect>::Install();
-		ArtDetach::Install();
+		ArtDetach<RE::ShaderReferenceEffect>::Install();
+		ArtDetach<RE::ModelReferenceEffect>::Install();
+		Fade::ShaderDetachHooked();  // the fading module keeps a glow by address only once every shader effect's end passes our hook
 		CellAnimations::Install();
 		SKSE::log::info(
 			"projectile, explosion and hazard loads, the player update, effect updates and cell animations hooked after every "
@@ -780,7 +1108,31 @@ namespace
 namespace Plugin
 {
 	void InstallSpellLightHooks() { InstallCallSites(); }
-	void InstallLateHooks() { InstallLoadHooks(); }
+	void InstallLateHooks()
+	{
+		gMainThread.store(::GetCurrentThreadId(), std::memory_order_relaxed);  // data load runs on the main thread
+		InstallLoadHooks();
+	}
+
+	void DropWaitingLoads()
+	{
+		// what still waits for a stored 3D names the old game's forms (an id passes to new objects) and lights: each made light's
+		// hold on the light budget ends with its note, so a new light at a reused address is never held out by an old one
+		for (const auto& note : gMadeWaiting) {
+			EndPending(note);
+		}
+		gMadeWaiting.clear();
+		gLoadsWaiting.clear();
+	}
+
+	std::array<std::uint32_t, 12> MagicLoadWays()
+	{
+		std::array<std::uint32_t, 12> out{};
+		for (std::size_t i = 0; i < out.size(); ++i) {
+			out[i] = gLoadWays[i].load(std::memory_order_relaxed);
+		}
+		return out;
+	}
 }
 
 bool Plugin::WantedDark(RE::NiLight* a_light)

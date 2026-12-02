@@ -19,6 +19,7 @@
 #include "FadeSettingsText.h"
 #include "Plugin.h"
 #include "DataText.h"
+#include "SettingsFile.h"
 
 // SKSE Menu Framework's own header (theirs, MIT): its warnings are not ours, and ours are errors (xmake.lua) - under
 // MSVC and under clang-cl, which checks every file too
@@ -104,11 +105,11 @@ namespace Plugin
 			return static_cast<std::size_t>(it - std::ranges::begin(kPraedySections));
 		}
 
-		// The look (his ask: "a cool ui design ... not too crazy, just a subtle glowy vibe"): warm spell-light
+		// The look: warm spell-light
 		// amber on the menu's own dark - headings on a soft glow that fades to the right with a thin lit underline, gold
 		// check marks and slider grips, frames a touch warmer when hovered. Scoped to our pages, so no other mod's changes.
 		constexpr ImGuiMCP::ImVec4 kGold{ 1.0f, 0.86f, 0.55f, 1.0f };
-		// every shown line goes through T(): Data\SKSE\Plugins\RELightSpellLightingNG\Translation.json (relightgen.py writes the English one)
+		// every shown line goes through T(): the standard Interface\Translations\RELightSpellLightingNG_<LANGUAGE>.txt (Translation.h)
 		using Translation::T;
 
 #ifdef FADE_DEBUG_PAGE
@@ -121,7 +122,7 @@ namespace Plugin
 		}
 #endif
 
-		// his call: as Illuminated does - when CS Light is loaded, say which of its options light the same
+		// as Illuminated does - when CS Light is loaded, say which of its options light the same
 		// things a second time (the option names are CS Light's own installer's, spelling included).
 		// Looked up ONCE on the main thread when the pages are added (RegisterMenu), as Illuminated does - the menu draws on
 		// its own thread and never touches the data handler (CodeRabbit, RELight #11)
@@ -284,7 +285,7 @@ namespace Plugin
 				if (staff && !staff->needs.empty()) {
 					const std::string tip = std::string{ T(o.desc.c_str()) } + "\n" + T(std::string{ staff->needs }.c_str());
 					MenuStyle::Tip(tip.c_str());
-				} else if (!o.desc.empty()) {  // his call: a broad word on what each switch lights
+				} else if (!o.desc.empty()) {  // a broad word on what each switch lights
 					MenuStyle::Tip(T(o.desc.c_str()));
 				}
 				const auto [lit, heldOut] = counts[o.id];  // every file of a pack
@@ -384,7 +385,7 @@ namespace Plugin
 			ImGuiMCP::SetCursorPosX(column);
 			ImGuiMCP::SetNextItemWidth(220.0f);
 			const std::vector<const char*> burnItems{ T("Glow fades out"), T("Glow stays while burning") };
-			const std::vector<const char*> burnTips{ T("A burned body glows orange while it burns; the glow goes out with its flames, or a few seconds in if they never end."),
+			const std::vector<const char*> burnTips{ T("A burned body glows orange while it burns; the glow goes out with its flames, or a few seconds in if the flames never end."),
 				T("The glow stays for as long as the body burns.") };
 			int                            burning = FecBurningFadesOut() ? 0 : 1;
 			if (ChoiceCombo(T("Burning bodies"), burning, burnItems, burnTips)) {
@@ -412,8 +413,8 @@ namespace Plugin
 			}
 			ImGuiMCP::SetNextItemWidth(220.0f);
 			const std::vector<const char*> kColors{ T("Vanilla blue"), T("White") };
-			const std::vector<const char*> kColorTips{ T("The ward, its art and your hand light in the game's own blue."),
-				T("The ward, its art and your hand light in white.") };
+			const std::vector<const char*> kColorTips{ T("The ward, its art and the casting hand's light in the game's own blue."),
+				T("The ward, its art and the casting hand's light in white.") };
 			int                            c = WardColor();
 			if (ChoiceCombo(T("Ward color"), c, kColors, kColorTips)) {
 				SetWardColor(c);
@@ -429,7 +430,7 @@ namespace Plugin
 				}
 			}
 			MenuStyle::Tip(T(
-				"One color for the ward's dome, 360 Ward's sphere and flash, your hand art and hand light. Shows on the next cast."));
+				"One color for the ward's dome, 360 Ward's sphere and flash, the hand art and the hand light. Shows on the next cast."));
 		}
 
 		// a kind's strength on top of Brightness, 25 to 200 % (Settings.cpp); beside its switch, or on a line of its own when there is none
@@ -442,8 +443,8 @@ namespace Plugin
 				const char* tip;
 			};
 			static constexpr Look kLooks[]{
-				{ Strength::kExplosions, "Explosion strength", "How bright explosions are, on top of Brightness. 100% is as I set them." },
-				{ Strength::kStreams, "Stream and spray strength", "How bright the lights along streams, sprays and bolts are, on top of Brightness. 100% is as I set them." },
+				{ Strength::kExplosions, "Explosion strength", "How bright explosions are, on top of Brightness. 100% is the default." },
+				{ Strength::kStreams, "Stream and spray strength", "How bright the lights along streams, sprays and bolts are, on top of Brightness. 100% is the default." },
 				{ Strength::kGlows, "Glow strength", "How bright glows on people are (cloaks, flesh spells, FEC bodies), on top of Brightness." },
 				{ Strength::kGround, "Ground effect strength", "How bright spells left on the ground are, like walls of fire, on top of Brightness." },
 				{ Strength::kEnchanted, "Enchanted weapon strength", "How bright enchanted weapons' lights are, on top of Brightness. Bound weapons, staves and artifacts use Brightness only." },
@@ -478,11 +479,11 @@ namespace Plugin
 		}
 
 		// ------------------------------------------------------------------ the player's own presets, one set per lighting
-		// HIS WORD (Illuminated's list, synced): "any presets users make need to be version dependant so they can have
-		// presets per version if they switch to say, enb to community shaders mid save." Presets.ini beside the data files,
+		// a player's presets belong to the lighting they were made on, so a switch of lighting mid save keeps each set apart.
+		// Presets.ini beside the data files,
 		// a section per preset "[<lighting>|<name>]"; the menu shows the presets of the lighting found now (HandLights.cpp).
 		constexpr const char* kPresetsPath = "Data/SKSE/Plugins/RELightSpellLightingNG/Presets.ini";
-		// up to 2.5 in the RelightSpellAddon folder: read while the new one is not there yet, never written (HIS ORDER 2026-10-20)
+		// up to 2.5 in the RelightSpellAddon folder: read while the new one is not there yet, never written
 		constexpr const char* kOldPresetsPath = "Data/SKSE/Plugins/RelightSpellAddon/Presets.ini";
 		struct UserPreset
 		{
@@ -492,11 +493,22 @@ namespace Plugin
 		std::mutex              gPresetLock;
 		std::vector<UserPreset> gPresets;  // read once when the pages are added (main thread), then under gPresetLock
 
+		// the file is there and was not read whole: a save of this session's presets would write over the player's others
+		std::atomic_bool gPresetsUnread{ false };
+
 		void ReadPresetsLocked()
 		{
 			gPresets.clear();
-			std::ifstream in(Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath));
-			std::string   line;
+			const auto from = Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath);
+			const auto file = SettingsFile::Whole(from);
+			// the 2.5-name file is never written: only the new one held unread keeps this session's presets from being saved
+			if (file.Unreadable() && from == kPresetsPath && !gPresetsUnread.exchange(true)) {
+				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is", from, file.why);
+			} else if (file.Unreadable() && from != kPresetsPath) {
+				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
+			}
+			std::istringstream in(file.text);
+			std::string        line;
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -533,6 +545,13 @@ namespace Plugin
 		// beside itself, then moved over (main thread)
 		void WritePresetsFile(const std::string& a_all)
 		{
+			if (gPresetsUnread) {
+				static std::atomic_bool told{ false };
+				if (!told.exchange(true)) {
+					SKSE::log::warn("presets: not saved this session - {} was not read whole", kPresetsPath);
+				}
+				return;
+			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(kPresetsPath).parent_path(), ec);
 			const std::string tmp = std::string(kPresetsPath) + ".tmp";
@@ -555,7 +574,7 @@ namespace Plugin
 		void WritePresetsSoon()
 		{
 			std::ostringstream text;
-			text << "; RELight - Spell Lighting NG - the presets you saved in the menu, one set per lighting. Written by the menu.\n";
+			text << "; RELight - Spell Lighting NG - the presets saved in the menu, one set per lighting. Written by the menu.\n";
 			for (const auto& p : gPresets) {
 				text << "\n[" << p.lighting << "|" << p.name << "]\n";
 				for (const auto& [k, v] : p.values) {
@@ -569,7 +588,7 @@ namespace Plugin
 			tasks->AddTask([all = std::move(text).str()]() { LightKit::Guarded("presets save", [&all]() { WritePresetsFile(all); }); });
 		}
 
-		// the Version heading's one line (Illuminated's DrawVersion): the lighting found, never picked (his word)
+		// the Version heading's one line (Illuminated's DrawVersion): the lighting found, never picked
 		void DrawVersion()
 		{
 			const std::string lighting = LightingName(LightingFound());
@@ -577,7 +596,7 @@ namespace Plugin
 			ImGuiMCP::SameLine();
 			ImGuiMCP::TextColored(kGold, T("Automatic - %s"), T(lighting.c_str()));
 			MenuStyle::Tip(T(
-				"Found by itself when the game starts. Your presets are kept apart for each lighting."));
+				"Found automatically when the game starts. Presets are kept apart for each lighting."));
 		}
 
 		void DrawUserPresets()
@@ -628,20 +647,38 @@ namespace Plugin
 			}
 		}
 
+		// a settings file held unread, one line each: only what is saved to that file stays unsaved this session, the rest saves as usual
+		void DrawUnreadNotice()
+		{
+			if (SettingsUnread()) {
+				MenuStyle::Warning(T("The settings file could not be read (the log names it). Changes to the menu's settings work this session but are not saved, and the file is left as it was."));
+			}
+			if (gPresetsUnread) {
+				MenuStyle::Warning(T("The presets file could not be read. Presets saved or deleted here work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::FadingUnread()) {
+				MenuStyle::Warning(T("The Fading file could not be read. Changes on the Fading and HUD pages work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::Items::Unread()) {
+				MenuStyle::Warning(T("The Choose Your Own Color file could not be read. Colors picked there work this session but are not saved, and the file is left as it was."));
+			}
+		}
+
 		// Illuminated's Lights page; the lighting is found, never picked, and the art picks are on the Choose Your Own Color page
 		void __stdcall RenderLights()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			GlowHeading("Version", Icon::kBulb);
 			DrawVersion();
 #ifdef FADE_DEBUG_PAGE
-			// the status card: only in the TESTING DLL (his word: "only in testing dll")
+			// the status card: only in the TESTING DLL
 			MenuStyle::Status(true, Fill3(T("%zu data file(s), %zu held weapon light(s) right now, %zu spell(s) with a hand light"), DataFiles(),
 										LiveHeldLights(), HandEffects())
 										.c_str());
 #endif
 			GlowHeading("Presets", Icon::kBulb);
-			// Illuminated's presets, the same three (his word: "remove performance preset, only subtle default and cinematic"):
+			// Illuminated's presets, the same three (Subtle, Default, Cinematic):
 			// one click sets the two sliders and the light budget (-1 leaves it as it is); Default puts back all
 			// three as the mod ships them, as its tip says. The player's own presets are kept per lighting
 			struct Preset
@@ -652,7 +689,7 @@ namespace Plugin
 			};
 			const Preset presets[] = {
 				{ T("Subtle"), T("Softer lights that stay close to the spell."), 75, 80, -1 },
-				{ T("Default"), T("My lights as I made them."), 100, 100, 0 },
+				{ T("Default"), T("Every light as it was made."), 100, 100, 0 },
 				{ T("Cinematic"), T("Brighter lights that reach further."), 150, 120, -1 },
 			};
 			for (std::size_t i = 0; i < std::size(presets); ++i) {
@@ -678,14 +715,13 @@ namespace Plugin
 			}
 			DrawUserPresets();
 
-			// 🚫🚫 no Light colors pick (Vanilla / Paler / Deeper): HIS WORDS 2026-10-21 "pale and deep also need to be removed" - the
-			// second time he took it out (CLAUDE.md)
+			// no Light colors pick (Vanilla / Paler / Deeper): every light keeps its own color
 
 			// the old installer's Dynamic Lighting question, in Illuminated's place for it (its Flicker group)
 			GlowHeading("Flicker", Icon::kBulb);
 			const std::vector<const char*> kDynamic{ T("Off"), T("Regular"), T("Cinematic") };
 			const std::vector<const char*> kDynamicTips{ T("Steady lights, no pulse or flicker. Applies the next time the game starts."),
-				T("Lights pulse as they always have. From Off, it applies at the next game start."),
+				T("Lights pulse the classic way. From Off, it applies at the next game start."),
 				T("Each kind of spell pulses its own way: fire flickers, shock snaps, healing breathes. From Off, applies at the next start.") };
 			int                            dynamic = !DynamicLighting() ? 0 : PulseShapes() ? 2 :
 			                                                                                  1;
@@ -703,9 +739,9 @@ namespace Plugin
 				SaveSettings();
 				RehandSoon();
 			}
-			MenuStyle::Tip(T("A light on your hands while you cast, in the color of the spell. Changes reach a spell you are already holding."));
+			MenuStyle::Tip(T("A light on the casting hands, in the color of the spell. Changes reach a spell already in hand."));
 
-			// his call: "a toggle for weapon lights just like hand lights and right under it"
+			// weapon lights get a switch like hand lights, right under it
 			bool weapons = WeaponLightsOn();
 			if (ImGuiMCP::Checkbox(T("Weapon lights"), &weapons)) {
 				SetWeaponLightsOn(weapons);
@@ -713,7 +749,7 @@ namespace Plugin
 				RehandSoon();
 			}
 			MenuStyle::Tip(T(
-				"Every weapon light: enchanted and bound weapons, artifacts and staves. The Configs page switches choose among them."));
+				"Every weapon light: enchanted and bound weapons, artifacts and staves. The Configs page switches pick among these."));
 
 			GlowHeading("Light Strength", Icon::kBulb);
 			int b = BrightnessPercent();
@@ -724,7 +760,7 @@ namespace Plugin
 				SaveSettings();
 			}
 			MenuStyle::Tip(T(
-				"How bright my lights are. 100% is the measured brightness; Reach sets how far they carry."));
+				"How bright the lights are. 100% is the measured brightness; Reach sets how far the light carries."));
 
 			int r = ReachPercent();
 			if (ImGuiMCP::SliderInt(T("Reach"), &r, 50, 150, "%d%%")) {
@@ -734,7 +770,7 @@ namespace Plugin
 				SaveSettings();
 			}
 			MenuStyle::Tip(T(
-				"How far my lights carry. 100% is the measured reach; Brightness sets how bright."));
+				"How far the lights carry. 100% is the measured reach; Brightness sets how bright."));
 
 			// Illuminated's same setting (his 646): with both hands lit each hand casts its own shadow; off, one from between them
 			bool eachHand = ShadowFromEachHand();
@@ -744,7 +780,7 @@ namespace Plugin
 			}
 			MenuStyle::Tip(T("With both hands lit and shadows on, each hand casts its own shadow. Off: one shadow from between the hands."));
 
-			// the five nature switches (his answer 2026-11-22, Illuminated's same five): each kind of spell lit, or left unlit
+			// the five nature switches (Illuminated's same five): each kind of spell lit, or left unlit
 			const auto nature = [](int a_index, const char* a_label) {
 				bool lit = NatureLightsOn(a_index);
 				if (ImGuiMCP::Checkbox(a_label, &lit)) {
@@ -768,7 +804,7 @@ namespace Plugin
 			}
 			if (cs) {
 				ImGuiMCP::TextColored(kGold, T("%s is loaded."), cs);
-				MenuStyle::Tip(T("You don't need CS Light. If you keep it, untick its spell options or those lights glow twice."));
+				MenuStyle::Tip(T("CS Light is not needed. With it installed, untick its spell options, or those lights glow twice."));
 			}
 			if (StrangeRunesLoaded()) {
 				bool runes = StrangeRunesLightOn();
@@ -796,7 +832,7 @@ namespace Plugin
 					SetBurnEmBannersLightsItself(theirs);
 					SaveSettings();
 				}
-				MenuStyle::Tip(T("On: Burn'em Banners lights its burning banners in place of RELight's fire light."));
+				MenuStyle::Tip(T("On: Burn'em Banners lights its burning banners in place of RELight's fire light, but only banners damaged to a burning stage, not ones set alight by fire."));
 			}
 		}
 
@@ -815,7 +851,7 @@ namespace Plugin
 					T("A deeper, more saturated blue. Needs Kittytail's Frost VFX Edit.") });
 			GlowHeading("Healing");
 			DrawArtPick(3, T("Healing Art"), { T("Vanilla healing"), T("Kittytail healing") },
-				{ T("Healing hands keep the light Skyrim gives them."),
+				{ T("Healing hands keep Skyrim's own light."),
 					T("The cooler blue healing light from Kittytail's pack. Needs Kittytail's healing VFX edit.") });
 			GlowHeading("Shock");
 			DrawArtPick(2, T("Shock Art"), { T("Vanilla shock"), T("Kittytail Lightning"), T("Voltage"), T("Near Voltage") },
@@ -830,44 +866,43 @@ namespace Plugin
 		{
 			{
 				const GlowStyle style;
+				DrawUnreadNotice();
 				DrawArtPicks();
 				GlowHeading("Spells Without a Patch", Icon::kBulb);
 				bool autoOn = AutoLightsOn();
-				if (ImGuiMCP::Checkbox(T("Light spells I have no patch for"), &autoOn)) {
+				if (ImGuiMCP::Checkbox(T("Light spells with no patch"), &autoOn)) {
 					SetAutoLightsOn(autoOn);
 					SaveSettings();
 					RehandSoon();
 				}
 				MenuStyle::Tip(T(
-					"Gives spells from mods with no patch a hand light in their own color, so they are not dark in the hand."));
+					"Gives spells from mods with no patch a hand light in the spell's own color, so none is dark in the hand."));
 				ImGuiMCP::SameLine();
 				ImGuiMCP::TextDisabled(T("%zu lit"), AutoHandEffects());
 			}
 			Fade::Items::Render();
 		}
 
-		// 🔁 HIS ORDER 2026-10-20: "I want a quality/performance setting for relight and illuminated. quality has all features turned
-		// on. performance has features that you decide have a lot of lights turned off. i want this added to performance, and
-		// performance added to its own main menu as the last menu" (was: "big fights can be called performance and be at the
-		// bottom of lights menu")
+		// the last page: Quality has every feature on, Performance turns off the features that make the most lights
 		void __stdcall RenderPerformance()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			GlowHeading("Performance", Icon::kBulb);
 			const std::vector<const char*> kQuality{ T("Quality"), T("Performance") };
-			const std::vector<const char*> kQualityTips{ T("All my lights; Hand lights for still picks whose hands carry one."),
-				T("Only you and your followers carry hand, weapon and body lights; sprays and bolts keep only their own light.") };
+			const std::vector<const char*> kQualityTips{ T("Every light on; Hand lights for still picks whose hands carry one."),
+				T("Only the player and followers carry hand, weapon and body lights; sprays and bolts keep only their own light.") };
 			int                            quality = PerformanceMode() ? 1 : 0;
 			if (ChoiceCombo(T("Quality"), quality, kQuality, kQualityTips)) {
 				SetPerformanceMode(quality == 1);
 				SaveSettings();
 			}
 			MenuStyle::Tip(T(
-				"Performance: lights for you and your followers only, and no rows along sprays and bolts. For big fights."));
+				"Performance: lights for the player and followers only, and no rows along sprays and bolts. For big fights."));
 			const std::vector<const char*> kWho{ T("Everyone"), T("Everyone nearby"), T("Player and followers"), T("Player only") };
-			const std::vector<const char*> kWhoTips{ T("Every caster's hands carry a spell light (with Quality on Performance, you and your followers only)."),
-				T("Casters carry one only while they are within about forty paces of you."), T("Only you and your followers carry one."),
-				T("Only your own hands carry one.") };
+			const std::vector<const char*> kWhoTips{ T("Every caster's hands carry a spell light (with Quality on Performance, the player and followers only)."),
+				T("A caster carries one only within about forty paces of the player."), T("Only the player and followers carry one."),
+				T("Only the player's hands carry one.") };
 			int                            who = HandLightsFor();
 			if (ChoiceCombo(T("Hand lights for"), who, kWho, kWhoTips)) {
 				SetHandLightsFor(who);
@@ -875,15 +910,15 @@ namespace Plugin
 			}
 			MenuStyle::Tip(T(
 				"Which casters' hands carry a spell light. Fewer lights keep big fights smooth."));
-			// his list: "under performance add a toggle to turn off lights completely for the entire mod"
+			// one switch that turns every light of the mod off
 			bool allOff = AllLightsOff();
-			if (ImGuiMCP::Checkbox(T("All my lights off"), &allOff)) {
+			if (ImGuiMCP::Checkbox(T("All lights off"), &allOff)) {
 				SetAllLightsOff(allOff);
 				SaveSettings();
 				RehandSoon();
 			}
 			MenuStyle::Tip(T(
-				"Turns all my lights off, to compare or when every frame counts. Off again brings them back."));
+				"Turns every light of the mod off, to compare or when every frame counts. Off again brings the lights back."));
 		}
 
 		// Illuminated's Configs page: the spells' own switches under "Spells and Effects" (Artifacts and Bound Weapons with them), Creation
@@ -891,6 +926,7 @@ namespace Plugin
 		void __stdcall RenderConfigs()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			if (!WeaponLightsOn()) {
 				MenuStyle::Status(false, T("Weapon lights is off on the Lights page, so weapon lights here are out."));
 			}
@@ -914,6 +950,7 @@ namespace Plugin
 		void __stdcall RenderPraedys()
 		{
 			const GlowStyle style;
+			DrawUnreadNotice();
 			if (!WeaponLightsOn()) {
 				MenuStyle::Status(false, T("Weapon lights is off on the Lights page, so every light here is out."));
 			}
@@ -922,7 +959,7 @@ namespace Plugin
 		}
 
 #ifdef FADE_DEBUG_PAGE
-		// THE DIAGNOSTICS PAGE - only in the TESTING DLL (his word: "only in testing dll"; built with FADE_DEBUG_PAGE, shipped in
+		// THE DIAGNOSTICS PAGE - only in the TESTING DLL (built with FADE_DEBUG_PAGE, shipped in
 		// the PDB and Source download): what the plugin found and made, for a bug report
 		void __stdcall RenderDiagnostics()
 		{
@@ -934,7 +971,7 @@ namespace Plugin
 			ImGuiMCP::Text(T("Data files: %zu, options: %zu, hand keys: %zu, spray light records: %zu"), DataFiles(), Options().size(), Hands().size(),
 				SprayLightRecords().size());
 			GlowHeading("Made", Icon::kBulb);
-			ImGuiMCP::Text(T("Hand lights made: %zu, for %zu spell(s); %zu of them by an automatic light"), HandLightsMade(), HandEffects(), AutoHandEffects());
+			ImGuiMCP::Text(T("Hand lights made: %zu, for %zu spell(s); %zu of those by an automatic light"), HandLightsMade(), HandEffects(), AutoHandEffects());
 			ImGuiMCP::Text(T("Held weapon lights now: %zu; ground lights now: %zu; game lights kept: %zu"), LiveHeldLights(), GroundLightCount(), KeptLights());
 			GlowHeading("Hands and the log", Icon::kBulb);
 			ImGuiMCP::TextWrapped("%s", T("Each hand's lights right now and the debug log switch are on the Fading - debug page."));
@@ -982,8 +1019,9 @@ namespace Plugin
 			gFecLoaded = data->LookupLoadedModByName("FEC.esp") || data->LookupLoadedLightModByName("FEC.esp");
 		}
 		SKSE::log::info("{}", Translation::Load("RELightSpellLightingNG"));
-		if (!SKSEMenuFramework::IsInstalled()) {
-			SKSE::log::warn("SKSE Menu Framework is not installed, so there is no settings page; the settings file still applies");
+		// its file on the drive is not enough: a framework that did not load takes every page and shows none
+		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
+			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no settings page; the settings file still applies");
 			return;
 		}
 		{
@@ -991,27 +1029,31 @@ namespace Plugin
 			ReadPresetsLocked();  // here on the main thread, so the menu never reads a file on its own thread
 		}
 		MenuStyle::gTheme = MenuStyle::MakeTheme(0xFFD58A);  // warm spell-light gold
-		SKSEMenuFramework::SetSection(T("RELight - Spell Lighting NG"));
 		// Illuminated's order (Choose Your Own Color right below Lights, Praedy's Staves right below Configs); the fading module adds
-		// HUD and Fading after these, then RegisterMenuTail adds Performance
-		SKSEMenuFramework::AddSectionItem(T("Lights"), LightKit::GuardedDraw<RenderLights>);
-		SKSEMenuFramework::AddSectionItem(T("Choose Your Own Color"), LightKit::GuardedDraw<RenderItems>);
-		SKSEMenuFramework::AddSectionItem(T("Configs"), LightKit::GuardedDraw<RenderConfigs>);
-		SKSEMenuFramework::AddSectionItem(T("Praedy's Staves"), LightKit::GuardedDraw<RenderPraedys>);
+		// HUD and Fading after these, then RegisterMenuTail adds Performance - all on the main thread, where the names are read
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName("RELight - Spell Lighting NG"));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Lights"), LightKit::GuardedDraw<RenderLights>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Choose Your Own Color"), LightKit::GuardedDraw<RenderItems>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Configs"), LightKit::GuardedDraw<RenderConfigs>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Praedy's Staves"), LightKit::GuardedDraw<RenderPraedys>);
+		});
 		gTestWindow = SKSEMenuFramework::AddWindow(LightKit::GuardedDraw<DrawTestWindow>, false);
 		SKSE::log::info("settings pages added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
 	}
 
 	void RegisterMenuTail()
 	{
-		if (!SKSEMenuFramework::IsInstalled()) {
+		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
 			return;
 		}
-		SKSEMenuFramework::SetSection(T("RELight - Spell Lighting NG"));
 		// after the fading module's HUD and Fading
-		SKSEMenuFramework::AddSectionItem(T("Performance"), LightKit::GuardedDraw<RenderPerformance>);  // the last page
+		Translation::WhenReady([]() {
+			SKSEMenuFramework::SetSection(Translation::MenuName("RELight - Spell Lighting NG"));
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Performance"), LightKit::GuardedDraw<RenderPerformance>);  // the last page
 #ifdef FADE_DEBUG_PAGE
-		SKSEMenuFramework::AddSectionItem(T("Diagnostics"), LightKit::GuardedDraw<RenderDiagnostics>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Diagnostics"), LightKit::GuardedDraw<RenderDiagnostics>);
 #endif
+		});
 	}
 }

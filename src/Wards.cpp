@@ -3,7 +3,7 @@
 // GPL-3.0-or-later; see LICENSE and the notice at the top of main.cpp.
 //
 // The wards: one dome per ward, and the color pick. Everything here steps down when DynamicWards.dll is loaded, which
-// dresses every ward itself (his call: "have the whole ward system step down if dynamic wards is present").
+// dresses every ward itself.
 //
 // ONE DOME. A ward spell's rank is the effect that accumulates Ward Power; every OTHER effect on the same spell that wears
 // the vanilla ward art draws a second dome and a second hand light - vanilla's ShieldConcSelf, Mysticism's Dummy rows,
@@ -11,11 +11,11 @@
 // Lesser Ward fires Ward - Lesser and Odin's Ward Regeneration, both on WardBodyFX). Those lose their art and their light.
 // An effect on a mod's own ward art (Better Vampires' blood ward) is never touched.
 //
-// THE COLOR (his call, "relight through skse menu"): Vanilla blue or White. The vanilla ward art forms are
+// THE COLOR: Vanilla blue or White. The vanilla ward art forms are
 // pointed at our meshes (`meshes\magic\Glow Wards\`): the dome (with 360 Ward the 360 sphere, in place of its orange), the
 // hand art and 360 Ward's hit flash. Vanilla keeps the vanilla dome and hand, and gives the 360 sphere and flash the TRUE
-// vanilla blue - `Glow Wards\Vanilla\`, the same files Illuminated uses (his answer 2026-10-13; the old `Blue\` sphere was
-// Dynamic Wards' deeper Adept Blue) and a hand in the sphere's blue beside it. With Strange Wards the hand keeps the game's own
+// vanilla blue - `Glow Wards\Vanilla\`, the same files Illuminated uses (the old `Blue\` sphere was Dynamic Wards' deeper
+// Adept Blue) and a hand in the sphere's blue beside it. With Strange Wards the hand keeps the game's own
 // art, which reads the gradient its pick ships. The hand light follows in HandLights.cpp. Nothing is saved.
 
 #include "Plugin.h"
@@ -61,7 +61,7 @@ namespace Plugin
 
 		bool DynamicWardsLoaded() { return REX::W32::GetModuleHandleA("DynamicWards.dll") != nullptr; }
 
-		// HIS REPORT (Spellbreaker - the old fix, lost in a handoff purge): a WORN ward - Spellbreaker, the Divine
+		// a WORN ward - Spellbreaker, the Divine
 		// Crusader shield, the Shield of Reman - never drives a cast ward's transitions, so the vanilla meshes sit idle: only
 		// the swirl, and the dome flashes as the ward ends. They wear copies of our dome and hand on Magic\\BeginLoopEnd.hkx
 		// (`wardgen.py warddomes`), in art forms of their own, so the cast wards keep theirs.
@@ -400,6 +400,22 @@ namespace Plugin
 			return o;
 		}
 
+		// every model string an art form wore before we pointed it elsewhere: a loader thread copying the old one while Paint swaps it
+		// must never meet a freed string, so each is kept for the session (a handful)
+		std::vector<RE::BSFixedString> gKeptModels;
+
+		void SetModelKept(RE::BGSArtObject* a_art, const char* a_model)
+		{
+			const char* now = a_art->GetModel();
+			if (now && std::string_view(now) == a_model) {
+				return;
+			}
+			if (!a_art->model.empty() && std::ranges::none_of(gKeptModels, [a_art](const RE::BSFixedString& a_kept) { return a_kept.data() == a_art->model.data(); })) {
+				gKeptModels.push_back(a_art->model);
+			}
+			a_art->SetModel(a_model);
+		}
+
 		// point an art form at our copy, or back at the model it had
 		void Point(RE::BGSArtObject* a_art, const char* a_ours)
 		{
@@ -412,10 +428,7 @@ namespace Plugin
 				it = gOriginal.emplace(a_art, now ? now : "").first;
 			}
 			const std::string want = a_ours ? std::string(a_ours) : it->second;
-			const char*       now = a_art->GetModel();
-			if (!now || want != now) {
-				a_art->SetModel(want.c_str());
-			}
+			SetModelKept(a_art, want.c_str());
 		}
 
 		void Paint()
@@ -440,7 +453,7 @@ namespace Plugin
 			} else if (StrangeWardsLook().installed) {
 				Point(dome, nullptr);  // Strange Wards' own dome, whatever the color pick
 			} else {
-				// his call: Vanilla blue wears OUR dome too - the vanilla look, reading our own copies of its
+				// Vanilla blue wears OUR dome too - the vanilla look, reading our own copies of its
 				// textures, so no other mod's loose textures reach it
 				Point(dome, look.dome);
 			}
@@ -457,8 +470,8 @@ namespace Plugin
 				gWornHand = LightKit::NewForm<RE::BGSArtObject>();
 			}
 			if (gWornDome && gWornHand) {
-				gWornDome->SetModel(look.wornDome);
-				gWornHand->SetModel(has360 && !other.color ? look.sphereWornHand : look.wornHand);
+				SetModelKept(gWornDome, look.wornDome);
+				SetModelKept(gWornHand, has360 && !other.color ? look.sphereWornHand : look.wornHand);
 				std::size_t worn = 0;
 				for (const auto& r : kWorn) {
 					if (auto* e = dh->LookupForm<RE::EffectSetting>(r.id, r.plugin)) {

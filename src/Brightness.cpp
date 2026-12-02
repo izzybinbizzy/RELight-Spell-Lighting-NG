@@ -12,9 +12,7 @@
 // Lighting breathes or crackles here (Oscillate), and a light on an object an art pick recolors (`tint`) takes that
 // color. Runs in the player update after the switches and before the fading module and the ground twins.
 //
-// (Light colors and the Fire / Frost / Shock color picks were here until his order took the color variations out of the
-// menu, 2026-10-09; Light colors came back 2026-10-20 and left again 2026-10-21 - "pale and deep also need to be removed":
-// every light keeps its own color; an art pick's tint still recolors.)
+// (No Light colors or Fire / Frost / Shock color picks: every light keeps its own color; an art pick's tint still recolors.)
 // The color is remembered like the fade: what RE::Light writes is the new base, what we wrote is never taken for one.
 // A flesh spell's light where FleshFX's look wins (LightKit.h FleshFx) is drawn in FleshFX's hue at the strength of that base.
 // The fading module (Fade*.cpp, Illuminated's) scales some of the same lights by charge and magicka right after this pass
@@ -22,6 +20,7 @@
 // (NoteReachWrite), so its write is never taken for a new base here and the two never compound. Lock order: the fading
 // module's lock, then gSeenLock.
 
+#include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
 
@@ -32,28 +31,28 @@ namespace Plugin
 		// keyed by the light, which Keep.cpp holds; ForgetSliderLights drops the row before the light is freed
 		struct Seen
 		{
-			const HandFx*             fx{ nullptr };
-			Pulse::Kind               kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
-			const RE::NiColor*        tint{ nullptr };
-			const RE::TESBoundObject* from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
-			std::uint32_t             tintEpoch{ 0 };
-			Strength                  strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
-			GroundElement::Element    element{};                    // a ground spell's element, by its hazard's model: [Ground Effects]
-			float                     base{ 0.0f };                 // the fade RE::Light last gave it
-			float                     peak{ 0.0f };                 // the most it gave: held while Dynamic Lighting is off, if it flickers
-			float                     rlPhase{ -1.0f };             // RE::Light's flicker phase (the point light's constAttenuation) last frame
-			bool                      flickers{ false };            // RE::Light moved that phase: a flickering config, not a one-shot fade
-			bool                      ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
-			bool                      outByUs{ false };             // culled here because its body went: it comes back if its body does
-			bool                      rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
-			float                     written{ -1.0f };             // the fade we last wrote
-			float                     baseRadius{ 0.0f };           // the reach RE::Light last gave it
-			float                     wroteRadius{ -1.0f };
-			float                     baseCutoff{ -1.0f };  // the cutoff RE::Light (or its editor) last gave it
-			float                     wroteCutoff{ -2.0f };
-			std::array<float, 3>      phase{};
-			RE::NiColor               baseDiffuse{};  // the color RE::Light (or the hand light) last gave it
-			RE::NiColor               wroteDiffuse{ -1.0f, -1.0f, -1.0f };
+			const HandFx*              fx{ nullptr };
+			Pulse::Kind                kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
+			std::optional<RE::NiColor> tint;
+			const RE::TESBoundObject*  from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
+			std::uint32_t              tintEpoch{ 0 };
+			Strength                   strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
+			GroundElement::Element     element{};                    // a ground spell's element, by its hazard's model: [Ground Effects]
+			float                      base{ 0.0f };                 // the fade RE::Light last gave it
+			float                      peak{ 0.0f };                 // the most it gave: held while Dynamic Lighting is off, if it flickers
+			float                      rlPhase{ -1.0f };             // RE::Light's flicker phase (the point light's constAttenuation) last frame
+			bool                       flickers{ false };            // RE::Light moved that phase: a flickering config, not a one-shot fade
+			bool                       ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
+			bool                       outByUs{ false };             // culled here because its body went: it comes back if its body does
+			bool                       rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
+			float                      written{ -1.0f };             // the fade we last wrote
+			float                      baseRadius{ 0.0f };           // the reach RE::Light last gave it
+			float                      wroteRadius{ -1.0f };
+			float                      baseCutoff{ -1.0f };  // the cutoff RE::Light (or its editor) last gave it
+			float                      wroteCutoff{ -2.0f };
+			std::array<float, 3>       phase{};
+			RE::NiColor                baseDiffuse{};  // the color RE::Light (or the hand light) last gave it
+			RE::NiColor                wroteDiffuse{ -1.0f, -1.0f, -1.0f };
 		};
 
 		[[nodiscard]] bool SameColor(const RE::NiColor& a, const RE::NiColor& b) noexcept
@@ -70,7 +69,7 @@ namespace Plugin
 		//   Pulse (a breathe): RE::Light's pulse - one phase advancing perSecond * dt * 5, a smooth swing of `intensity`.
 		//   Flicker (a crackle): Light Placer's stepped fade - the light JUMPS between a high and a low level, twice a cycle,
 		//   `intensity` deep. A random walk of smooth sines (RE::Light's flicker, the first version here) averaged out to about
-		// 8% and read as static (his report, measured).
+		// 8% and read as static.
 		[[nodiscard]] float Oscillate(Seen& a_s, float a_dt)
 		{
 			static std::minstd_rand                      rng{ 20260923 };
@@ -181,16 +180,17 @@ namespace Plugin
 			return IsSprayProjectileLight(a_base) ? Strength::kStreams : Strength::kNone;
 		}
 
-		// a hazard's element, read off its model's name (GroundElement.h); any other object is other
+		// a hazard's element: the game's own records' word first (EffectElements.h), its model's name where none says; any other object
+		// is other
 		[[nodiscard]] GroundElement::Element ElementOfBase(const RE::TESBoundObject* a_base)
 		{
 			const auto* hazard = a_base ? a_base->As<RE::BGSHazard>() : nullptr;
-			return hazard && hazard->GetModel() ? GroundElement::Of(hazard->GetModel()) : GroundElement::Element::kOther;
+			const char* model = hazard ? hazard->GetModel() : nullptr;
+			return model ? GroundElement::OfRecorded(model, EffectElements::Of(model)) : GroundElement::Element::kOther;
 		}
 
 		// RE::Light names every light it makes from a config "RL" + the node it hung it on. An enchantment light hangs on
-		// the actor holding the weapon, so it is found by its shader instead (Options.cpp) - his report: "the
-		// sliders don't work for enchantments"
+		// the actor holding the weapon, so it is found by its shader instead (Options.cpp), or the sliders would not reach it
 		[[nodiscard]] bool OursByObject(RE::NiLight* a_light, const RE::TESBoundObject* a_base)
 		{
 			if (IsSprayProjectileLight(a_base)) {
@@ -268,7 +268,7 @@ namespace Plugin
 			a_s.wroteDiffuse = color;
 			// the cutoff follows the same rule, so an edit in RE::Light's editor sticks: a cutoff we did not write is the
 			// new base; the reach it gives this frame's own fade is scaled by Reach, so a flickering light's reach flickers
-			// with it at every setting, as at 100 % / 100 % (his checklist 337, "flicker with reach").
+			// with it at every setting, as at 100 % / 100 %.
 			// Without Community Shaders' inverse square lighting these words are the ambient color (Plugin.h), so they are
 			// neither read nor written - as Held.cpp and Streams.cpp
 			if (!InverseSquare() || !Isl::On(a_light)) {

@@ -51,6 +51,7 @@
 #include "BeamRow.h"
 #include "Fade.h"
 #include "FloorLightFix.h"
+#include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
 #include "RuntimeGuard.h"
@@ -62,7 +63,7 @@ namespace
 	void LoadEverything()
 	{
 		const auto loadStarted = std::chrono::steady_clock::now();
-		// the advanced settings file's own values (his rule) - read with the fading module's, in Fade::OnDataLoaded
+		// the advanced settings file's own values - read with the fading module's, in Fade::OnDataLoaded
 		Fade::Tuning::Register("General", "NearbyDistance", 2800.0f, 300.0f, 30000.0f,
 			"How far from you other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", Plugin::gNearby);
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLights", 1.0f, 0.0f, 1.0f,
@@ -112,8 +113,10 @@ namespace
 		Plugin::LoadSettings(false);  // the art picks and Dynamic Lighting decide which data files count
 		Plugin::FixDynamicLighting();
 		Plugin::LoadData();
-		Plugin::LoadSettings();             // again: the option switches need the options the data made
-		Plugin::ReadLighting();             // before the hand lights: off Community Shaders they are drawn plain
+		Plugin::LoadSettings();  // again: the option switches need the options the data made
+		Plugin::ReadLighting();  // before the hand lights: off Community Shaders they are drawn plain
+		// the element each model's own magic effects give it (keywords, else resist values): the nature switches ask it first
+		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
 		Plugin::RaiseStreamLights();        // 2.3: the sprays' and bolts' raised copies - before the hand lights remember each effect's own light
 		Plugin::ApplyWards("data loaded");  // before the hand lights: a silenced ward effect must not get one
 		Plugin::FindStrangeRunes();         // before the hand lights: with its switch on they step aside
@@ -124,6 +127,7 @@ namespace
 		Plugin::WatchEvents();  // the weapon draws and her cell changes that the held lights and the weapon-light give-back wait for
 		Plugin::MakeBurnEmGlobal();
 		Plugin::WatchBurningBanners();  // Burn'em Banners: a burning banner wears our fire light (BurningBanners.cpp)
+		Plugin::WatchRadiantBow();      // Radiant Bow: our lights on its bow and Sky Rune follow its color picks (RadiantBowColors.cpp)
 		Plugin::RegisterMenu();
 		Fade::OnDataLoaded();  // after the menu: its two pages go under our section, after ours
 		Plugin::RegisterMenuTail();
@@ -155,11 +159,30 @@ namespace
 		Plugin::DropBodyLights();
 		Plugin::DropHeldLights();
 		Plugin::DropRows();
+		Plugin::DropWaitingLoads();
 		Fade::OnGameLoading();
+	}
+
+	// with Illuminated installed too, RELight does not run and its message tells the player to remove one: the two light the same spells
+	std::atomic<bool> gBothLightingMods{ false };
+
+	[[nodiscard]] bool IlluminatedModLoaded()
+	{
+		return GetModuleHandleA("Illuminated.dll") != nullptr;
 	}
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
 	{
+		if (a_msg->type == SKSE::MessagingInterface::kPostLoad && IlluminatedModLoaded()) {
+			gBothLightingMods = true;
+			SKSE::log::critical("Illuminated - Spell Lighting NG is installed too: RELight - Spell Lighting NG does not run this session");
+		}
+		if (gBothLightingMods) {
+			if (a_msg->type == SKSE::MessagingInterface::kDataLoaded) {
+				RE::DebugMessageBox("RELight - Spell Lighting NG and Illuminated - Spell Lighting NG are both installed, so RELight does not run. Remove one of them.");
+			}
+			return;
+		}
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			Fade::OnPluginLoad();       // the fading module: logs whether powerofthree's Tweaks (required) keeps the editor IDs
@@ -186,9 +209,8 @@ namespace
 			}
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
-			if (!REL::Module::IsVR()) {      // kept SE / AE only, untested on VR
-				ShieldWardWatch::Install();  // ahead of the load work: a stop there does not cost it
-			}
+			// on VR too, as Illuminated: the graph sink's slot is the same there (CommonLib's TESObjectREFR.h base order)
+			ShieldWardWatch::Install();  // ahead of the load work: a stop there does not cost it
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
@@ -205,6 +227,8 @@ namespace
 				SKSE::log::warn("the save did not load: this game's lights are made again");
 				Plugin::RenewAfterFailedLoad();
 			}
+			// a save holds the Burn'em Banners global as it was when it was made: the menu's switch wins (Illuminated's ApplyGlobals)
+			Plugin::SyncBurnEmGlobal();
 			Plugin::ApplyWards("a save loaded");  // a ward mod that resets art at load may have put it back
 			Plugin::RefindHandLights();           // Dynamic Wards 2.0's ranked hand art, set at data load in whichever order
 			Plugin::WatchWeaponLights();          // a loaded game is a cell change of hers
@@ -227,14 +251,18 @@ namespace
 
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
-	// ONE trampoline for every call this DLL wraps, 14 bytes a 5-byte call: up to 4 spell-light sites and the cell animations
-	// (trampoline check.py counts them); the Floor Light Fix's two calls take their own room
-	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = 5 * 14 + FloorLightFix::kTrampolineBytes });
+	// ONE trampoline for every call this DLL wraps, 14 bytes a 5-byte call: the spell-light sites (4 on AE, 3 on SE: the fourth
+	// is AE's alone), the cell animations, Burn'em's burn start and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call
+	// alone; trampoline check.py counts them). VR writes only the three spell-light sites, so it asks for those alone
+	const bool vr = REL::Module::IsVR();
+	const bool ae = REL::Module::IsAE();
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = vr ? 3 * 14 : ae ? 6 * 14 + FloorLightFix::kTrampolineBytes :
+	                                                                              5 * 14 + FloorLightFix::kTrampolineBytes - 14 });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("RELight - Spell Lighting NG", "RELight - Spell Lighting NG", "RELight - Spell Lighting NG - VR")) {
 		return true;
 	}
-	// the shared Floor Light Fix (until Ivy publishes theirs): the first of our mods to load hooks it, the rest stand down
+	// the shared Floor Light Fix (until Engine Fixes carries it): the first of our mods to load hooks it, the rest stand down
 	FloorLightFix::Install();
 	// the spell-light hooks are installed at SKSE's post-load (OnMessage), after every plugin has loaded
 	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);

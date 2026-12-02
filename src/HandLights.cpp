@@ -13,13 +13,14 @@
 // AUTOMATIC HAND LIGHTS (Illuminated's, ported - his "add everything from illuminated into relight"): a spell
 // whose casting art no layer lights (another mod's spell this mod has no patch for) would be dark - RE::Light switches its
 // casting light off, having no config for it. Behind the setting "Light spells this mod has no patch for" it gets a hand
-// light of ours instead, at the middle strength and reach of the tuned hand lights. Its color, in his order of 2026-10-18
-// (Illuminated's CLAUDE.md §1 - the same order there): its own casting light's, else the light of the projectile it fires,
+// light of ours instead, at the middle strength and reach of the tuned hand lights. Its color, in Illuminated's order:
+// its own casting light's, else the light of the projectile it fires,
 // else its art's (LightKit.h ArtColor), else the color most of the tuned spells of its resistance group wear (every group).
 // A spell with none of them keeps what it has: no color is guessed.
 
 #include "Fade.h"
 #include "CreatureSpells.h"
+#include "EffectElements.h"
 #include "NatureKind.h"
 #include "Plugin.h"
 #include "StrangeRunes.h"
@@ -43,8 +44,7 @@ namespace Plugin
 
 		constexpr std::uint32_t kLighInverseSquare = LightKit::kRecordInverseSquare;  // on a LIGH record (LightKit.h)
 
-		// a hand light already lit: a menu change reaches it at once instead of on the next cast (his report:
-		// "i have to dispel the spell then re-cast")
+		// a hand light already lit: a menu change reaches it at once instead of on the next cast
 		struct Live
 		{
 			RE::NiLight* light{ nullptr };  // held in Keep.cpp; ForgetHandLights drops it here before it is freed
@@ -247,7 +247,7 @@ namespace Plugin
 				}
 			}
 			// a spell only creatures cast is Creatures' to light (the paired drop): it gets no automatic hand light here
-			const auto  creatures = CreatureSpells::CreatureOnlyEffects();
+			const auto& creatures = CreatureSpells::AtDataLoad().effects;
 			std::size_t creature = 0;
 			for (auto* effect : uncovered) {
 				// a ward (its effect raises Ward Power) and any spell on a ward's hand art (named wardinhandfx - the game's, Dynamic
@@ -338,11 +338,19 @@ namespace Plugin
 	void RefindHandLights()
 	{
 		std::size_t n = 0, byPath = 0;
+		bool        none = false;
 		{
 			std::lock_guard l{ gLock };
-			if (gCopies.empty()) {
-				return;
-			}
+			none = gCopies.empty();
+		}
+		if (none) {
+			// no hand light to find again, but a save holds Strange Runes' global as it was: the switch still wins (outside gLock,
+			// as ApplyHandLights calls it)
+			StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
+			return;
+		}
+		{
+			std::lock_guard l{ gLock };
 			byPath = FindTargets(false);
 			if (ShadowPatch()) {
 				TwinCopies();  // a re-find may have made new automatic copies
@@ -430,6 +438,13 @@ namespace Plugin
 					gInUse[copy] = &gAutoHands.find(key)->second;
 				}
 			}
+			// each shadow twin takes its copy's numbers here, on the main thread, never in the light hook (a loader thread may be
+			// making a light from the twin while another writes it)
+			for (auto& [copy, twin] : gShadowTwins) {
+				twin->data = copy->data;
+				twin->data.flags.set(RE::TES_LIGHT_FLAGS::kOmniShadow);
+				twin->fade = copy->fade;
+			}
 			std::size_t autoLit = 0;
 			// the keys of spells of a nature kind switched off, and of the rest: a hand's light whose key only the first hold goes out now
 			std::unordered_set<std::string> natureOffKeys, natureOnKeys;
@@ -501,17 +516,10 @@ namespace Plugin
 
 	RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light)
 	{
+		// the twin carries the copy's numbers as the menu last set them, plus the engine's omni shadow flag (ApplyHandLights)
 		std::lock_guard l{ gLock };
 		const auto      it = a_light ? gShadowTwins.find(a_light) : gShadowTwins.end();
-		if (it == gShadowTwins.end()) {
-			return a_light;
-		}
-		// the copy's numbers as the menu last set them, plus the engine's omni shadow flag
-		auto* twin = it->second;
-		twin->data = a_light->data;
-		twin->data.flags.set(RE::TES_LIGHT_FLAGS::kOmniShadow);
-		twin->fade = a_light->fade;
-		return twin;
+		return it == gShadowTwins.end() ? a_light : it->second;
 	}
 
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)
@@ -544,7 +552,7 @@ namespace Plugin
 			Isl::SetCutoff(a_light, a_hand.cutoff);
 			return { data.fade, data.radius.x, Isl::On(a_light) ? Isl::Cutoff(a_light) : -1.0f };
 		}
-		// ENB and Vanilla (his report: "relight casting light is not working"): the layer's light is made for
+		// ENB and Vanilla: the layer's light is made for
 		// inverse square lighting, which the game's own lighting does not draw - so it is drawn plain, as Illuminated draws
 		// its lights there (LightKit::PlainOf), with an ambient of a tenth of its color (RE::Light's rule, Truman)
 		const auto plain = a_hand.inverseSquare ? LightKit::PlainOf(a_hand.fade, a_hand.radius, a_hand.cutoff, a_hand.size) :
@@ -574,7 +582,7 @@ namespace Plugin
 		for (const auto* effect : spell->effects) {
 			const auto* art = effect && effect->baseEffect ? effect->baseEffect->data.castingArt : nullptr;
 			const char* path = art ? art->GetModel() : nullptr;
-			if (const int kind = path ? NatureKind::IndexOf(NatureKind::KindOf(path)) : -1; kind >= 0) {
+			if (const int kind = path ? NatureKind::IndexOf(NatureKind::KindFor(path, EffectElements::Of(path))) : -1; kind >= 0) {
 				return kind;
 			}
 		}

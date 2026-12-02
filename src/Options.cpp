@@ -12,21 +12,23 @@
 //   - the reference's base form is what the data files name, by form or by mesh key (Data.cpp);
 //   - an ENCHANTMENT light is the exception: RE::Light hangs it on the weapon node of the ACTOR holding the weapon
 //     (ShaderReferenceEffect::Init, LightAttachmentHooks.cpp) and marks it `fadeAmount = 5`, so the walk up finds the
-// actor, whose base no data file names - his report: "vibrant weapons and vaer are saying 0 lit". Each
+// actor, whose base no data file names (so those options counted 0 lit). Each
 //     frame every live effect shader of ours is walked the way RE::Light attached to it, and the marked lights under
 //     its root belong to the option whose data names that shader's editor ID.
 //
 // It never edits a config, a record or a file. A light it puts out is held in a list and given back the
 // moment the switch is turned on again.
 //
-// THREADS: the lists are the main thread's only. A 3D-load hook (a loader thread) puts a switched-off option's lights out
-// at once and hands them over (CullOptionLightsUnder -> AdoptOptionLights, an SKSE task). The per-frame walk remembers what
+// THREADS: the lists are the main thread's only. A 3D-load hook (a loader thread) only notes the object; the player update puts a
+// switched-off option's lights out and takes them in (Hooks.cpp TakeMagicLoads: CullOptionLightsUnder -> AdoptOptionLights). The per-frame walk remembers what
 // it worked out about each light (gKnown) and asks again only when that light is new to it, or is a different light at
 // the same address (its name or parent changed) - the walk up to the reference and the data lookup are not done for every
 // light every frame.
 
 #include "DataText.h"
 #include "Plugin.h"
+
+#include <unordered_set>
 
 namespace Plugin
 {
@@ -280,7 +282,7 @@ namespace Plugin
 			return weapon && !weapon->IsStaff() && !weapon->IsBound() && !weapon->HasKeywordID(kDaedricArtifact);
 		}
 
-		// the five nature switches (his answer 2026-11-22): a light of ours on an object whose model is of a kind switched off goes out
+		// the five nature switches: a light of ours on an object whose model is of a kind switched off goes out
 		// like a switched-off option's - its kind read with its option (gKnown), else off its reference now; enchantment lights are no kind
 		bool NatureOut(RE::NiLight* a_light)
 		{
@@ -611,27 +613,36 @@ namespace Plugin
 		GiveBackDroppedWeaponLights(ssn, false);
 		gTwinSeen.clear();
 		const LightKit::Cost::Scope c{ 18, "option lights: scene walk" };
-		for (auto& bsLight : ssn->GetRuntimeData().activeLights) {
-			if (!bsLight || !bsLight->light) {
-				continue;
-			}
-			auto* niLight = bsLight->light.get();
-			TwinNet(niLight);
-			SheathedNet(niLight);  // every RE::Light enchantment light, ours or not
-			const auto opt = OptionOfLight(niLight);
-			if (opt == kNone) {
-				continue;
-			}
-			if (OffFor(niLight, opt, IsEnchantLight(niLight))) {
-				// RE::Light unculls its enchantment light on each new equip, so one already held can come round again
-				if (!niLight->GetAppCulled()) {
-					niLight->SetAppCulled(true);
-					HoldOut(niLight, opt, IsEnchantLight(niLight));
+		// both lists: with Open Shaders' Promote or the Bottled shadow download a light sits in the shadow list, and a switch off must
+		// reach it there too (Brightness.cpp walks both the same way)
+		// a promoted light can sit in both lists: each is judged and counted once
+		static std::unordered_set<RE::NiLight*> walked;
+		walked.clear();
+		const auto walk = [&opts](auto& a_list) {
+			for (auto& bsLight : a_list) {
+				if (!bsLight || !bsLight->light || !walked.insert(bsLight->light.get()).second) {
+					continue;
 				}
-			} else if (!niLight->GetAppCulled()) {
-				++opts[opt].lit;
+				auto* niLight = bsLight->light.get();
+				TwinNet(niLight);
+				SheathedNet(niLight);  // every RE::Light enchantment light, ours or not
+				const auto opt = OptionOfLight(niLight);
+				if (opt == kNone) {
+					continue;
+				}
+				if (OffFor(niLight, opt, IsEnchantLight(niLight))) {
+					// RE::Light unculls its enchantment light on each new equip, so one already held can come round again
+					if (!niLight->GetAppCulled()) {
+						niLight->SetAppCulled(true);
+						HoldOut(niLight, opt, IsEnchantLight(niLight));
+					}
+				} else if (!niLight->GetAppCulled()) {
+					++opts[opt].lit;
+				}
 			}
-		}
+		};
+		walk(ssn->GetRuntimeData().activeLights);
+		walk(ssn->GetRuntimeData().activeShadowLights);
 		for (const auto& h : gHeldOut) {
 			if (h.option < opts.size()) {
 				++opts[h.option].heldOut;
@@ -653,8 +664,7 @@ namespace Plugin
 		if (!a_root) {
 			return out;
 		}
-		// done at load so a switched-off light never shows for the frame before the next player update (any thread: only
-		// the lights are touched here)
+		// done in the player update right after the object loaded (Hooks.cpp TakeMagicLoads): only the lights are touched here
 		auto*      ref = ReferenceOf(a_root);
 		const auto opt = ref ? OptionOf(ref->GetBaseObject()) : kNone;
 		if (!Off(opt) && (opt == kNone || !AnyNatureOff() || NatureLightsOn(NatureIndexOf(ref->GetBaseObject())))) {

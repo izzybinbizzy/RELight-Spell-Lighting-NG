@@ -42,6 +42,10 @@ namespace Fade
 	[[nodiscard]] bool     DebugLogOn() noexcept;                              // lock-free
 	void                   LoadSettings();
 	void                   SaveSettings();
+	[[nodiscard]] bool     FilesUnread() noexcept;                                   // any thread: Fading.ini or Lights by Item could not be read whole - nothing of it saved this session
+	[[nodiscard]] bool     FadingUnread() noexcept;                                  // any thread: Fading.ini alone (the Fading and HUD pages' file)
+	void                   BeforeShaderDetach(RE::ShaderReferenceEffect* a_effect);  // any thread, the plugin's Detach (0x27) hook before the original: the glow put back, its entry dropped
+	void                   ShaderDetachHooked() noexcept;                            // the plugin, once its Detach hook is installed: only then is a glow dimmed
 
 	// the Debug page's preview: never saved. The menu (or DevBench) sets it; the next frame reads it.
 	struct Preview
@@ -179,12 +183,12 @@ namespace Fade
 	{
 		return a_hud.gems && a_hud.drawn && a_hand.shown && !a_hand.spell && (a_hand.fraction < 0.995f || a_hud.gemFull);
 	}
-	// a game menu is open (inventory, map, dialogue, the console ...): the HUD elements hide, as the game's own HUD does
-	// (his report). Kept by a menu open / close watcher (FadeMenu.cpp), read by the render thread
+	// a game menu is open (inventory, map, dialogue, the console ...): the HUD elements hide, as the game's own HUD does.
+	// Kept by a menu open / close watcher (FadeMenu.cpp), read by the render thread
 	[[nodiscard]] bool MenusHideHud() noexcept;
 
 	// ------------------------------------------------------------------ FadeTuning.cpp: the all-in-one advanced settings file
-	// (his rule: every value worth tuning that the menu does not show, one file, a section per category). A value is
+	// (every value worth tuning that the menu does not show, one file, a section per category). A value is
 	// registered with its default and range before Load (data load); Load reads the file, then the player's Custom file, and writes
 	// the file again only when it is missing, older than this layout or lacks a value (its values kept; never the Custom file). A
 	// key that was renamed names its old name (a_was): a file that still carries the old line keeps its value, written again under
@@ -200,20 +204,22 @@ namespace Fade
 		[[nodiscard]] inline float Get(const std::atomic<float>& a_v) noexcept { return a_v.load(std::memory_order_relaxed); }
 	}
 
-	// FadeItems.cpp: Lights by Item (his order)
+	// FadeItems.cpp: Lights by Item
 	namespace Items
 	{
-		void                                     BuildCatalog();                                           // data load, main thread: every spell, staff and enchanted / bound weapon, for the search
-		void                                     Load();                                                   // data load: the choices in Mod::kItemsPath
-		void                                     Apply();                                                  // every frame, main thread, last in the fading pass: each choice onto the lights at its hand
-		void                                     Reapply();                                                // under gLock, after ReapplyAll wrote the lights again: this frame's choices once more
-		void                                     ReapplyUnder(RE::NiAVObject* a_root);                     // under gLock, after Light Placer animated an effect's or a caster's lights: the same under one root
-		[[nodiscard]] bool                       Holding() noexcept;                                       // a choice is on a light now (any thread)
-		[[nodiscard]] bool                       AnyChoice() noexcept;                                     // a choice is saved, whoever's it may reach (any thread)
-		[[nodiscard]] std::optional<RE::NiColor> ChoiceColor(RE::FormID a_id);                             // main thread: an item's own color, black when off, none on Auto
-		bool                                     SetFromText(RE::FormID a_id, std::string_view a_choice);  // "auto", "off" or "r,g,b", as the menu would
-		void                                     Release();                                                // every light back as its owner left it (a load)
-		void                                     Render();                                                 // the Choose Your Own Color list
+		void                                     BuildCatalog();                                                     // data load, main thread: every spell, staff and enchanted / bound weapon, for the search
+		void                                     Load();                                                             // data load: the choices in Mod::kItemsPath
+		void                                     Apply();                                                            // every frame, main thread, last in the fading pass: each choice onto the lights at its hand
+		void                                     Reapply();                                                          // under gLock, after ReapplyAll wrote the lights again: this frame's choices once more
+		void                                     ReapplyUnder(RE::NiAVObject* a_root);                               // under gLock, after Light Placer animated an effect's or a caster's lights: the same under one root
+		[[nodiscard]] bool                       Holding() noexcept;                                                 // a choice is on a light now (any thread)
+		[[nodiscard]] bool                       AnyChoice() noexcept;                                               // a choice is saved, whoever's it may reach (any thread)
+		[[nodiscard]] std::optional<RE::NiColor> ChoiceColor(RE::FormID a_id);                                       // main thread: an item's own color, black when off, none on Auto
+		bool                                     SetFromText(RE::FormID a_id, std::string_view a_choice);            // "auto", "off" or "r,g,b", as the menu would
+		void                                     SetAutoColor(RE::FormID a_id, std::optional<RE::NiColor> a_color);  // another mod's own pick, worn while the item is on Auto
+		void                                     Release();                                                          // every light back as its owner left it (a load)
+		void                                     Render();                                                           // the Choose Your Own Color list
+		[[nodiscard]] bool                       Unread() noexcept;                                                  // any thread: the file is there and was not read whole
 	}
 
 	// ------------------------------------------------------------------ FadeMenu.cpp
@@ -229,8 +235,8 @@ namespace Fade
 	// ------------------------------------------------------------------ FadeMain.cpp: called by the plugin's main.cpp
 	void OnPluginLoad();  // SKSE's post-load (every plugin loaded, the game's data not read yet)
 	void OnPostLoad();
-	// Reticle Arcs is loaded: the module's bars are offered to it (FadeArcs.cpp) - the module draws no reticle of its own (his
-	// order 2026-10-19). Read once at OnPluginLoad; any thread may ask
+	// Reticle Arcs is loaded: the module's bars are offered to it (FadeArcs.cpp) - the module draws no reticle of its own.
+	// Read once at OnPluginLoad; any thread may ask
 	[[nodiscard]] bool OtherReticleLoaded();
 	void               OnDataLoaded();
 	void               OnGameLoading();  // a save is about to load, or a new game starts
