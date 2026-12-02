@@ -251,7 +251,7 @@ namespace
 	// this frame's lights put at one point between her hands, one list per skeleton and pass (the shadow download's casters in
 	// her third / first-person skeleton, then Promote's hand lights in each view); main thread only, filled by the two passes below
 	// and merged once the fading module has written the frame's fades (MergeHerHands)
-	std::array<std::vector<RE::NiPointLight*>, 4> gMergeGroups;
+	std::array<std::vector<RE::NiPointLight*>, HandMerge::kGroups> gMergeGroups;
 
 	void JoinMerge(std::size_t a_group, RE::NiLight* a_light)
 	{
@@ -265,9 +265,9 @@ namespace
 	// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h)
 	void MergeHerHands()
 	{
-		for (auto& group : gMergeGroups) {
-			HandMerge::Merge(group);
-			group.clear();
+		for (std::size_t group = 0; group < gMergeGroups.size(); ++group) {
+			HandMerge::Merge(group, gMergeGroups[group]);
+			gMergeGroups[group].clear();
 		}
 	}
 
@@ -847,7 +847,9 @@ namespace
 		static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 		{
 			// her merged hand lights (MergeHerHands) back to their own values before anything of this frame reads or writes them
-			LightKit::Guarded("her hands merged, taken back", []() { HandMerge::TakeBack(); });
+			if (!HandMerge::gWritten.empty()) {
+				LightKit::Guarded("her hands merged, taken back", []() { HandMerge::TakeBack(); });
+			}
 			func(a_this, a_delta);
 			LightKit::Guarded("player update", [a_delta]() {
 				// each pass times itself after its own early return (LightKit::Cost::Pass)
