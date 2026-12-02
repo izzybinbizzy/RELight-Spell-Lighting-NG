@@ -262,6 +262,13 @@ namespace
 		}
 	}
 
+	void ClearMergeGroups()
+	{
+		for (auto& group : gMergeGroups) {
+			group.clear();
+		}
+	}
+
 	// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h)
 	void MergeHerHands()
 	{
@@ -854,6 +861,7 @@ namespace
 			LightKit::Guarded("player update", [a_delta]() {
 				// each pass times itself after its own early return (LightKit::Cost::Pass)
 				// first: every list forgets the lights that left the game since the last frame, and they are freed
+				ClearMergeGroups();  // a pass that threw before MergeHerHands leaves no light to count twice
 				Plugin::SweepKeptLights();
 				Plugin::TakeBodyNotes();  // the bodies that came or went on the game's loader threads (Events.cpp)
 				TakeMagicLoads();         // the projectiles, explosions and hazards that loaded on those threads
