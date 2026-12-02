@@ -21,6 +21,7 @@
 #include "Fade.h"
 #include "CreatureSpells.h"
 #include "EffectElements.h"
+#include "HandMerge.h"
 #include "NatureKind.h"
 #include "Plugin.h"
 #include "StrangeRunes.h"
@@ -337,6 +338,7 @@ namespace Plugin
 
 	void RefindHandLights()
 	{
+		HandMerge::TakeBack();  // as ApplyHandLights: nothing written here is undone by the merge
 		std::size_t n = 0, byPath = 0;
 		bool        none = false;
 		{
@@ -418,6 +420,9 @@ namespace Plugin
 
 	void ApplyHandLights(bool a_log)
 	{
+		// a menu or preset change runs between two player updates: her merged hand lights get their own values and shown state back
+		// first, so what this writes (a light switched off and hidden, a new color) is never undone by the merge (HandMerge.h)
+		HandMerge::TakeBack();
 		std::size_t lit = 0, given = 0;
 		// the runes' own light: back with the Strange Runes switch on, or with every light of ours off
 		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
