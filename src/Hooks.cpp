@@ -422,6 +422,7 @@ namespace
 		bool            isHand{ false };
 		bool            left{ false };
 		bool            herShadow{ false };
+		int             waited{ 0 };  // player updates it has waited for its owner's stored 3D (SettleWaitingMade)
 	};
 
 	// a light made before its owner's 3D was stored (a background load: the hook ran on a loader thread), waiting for that store,
@@ -496,6 +497,27 @@ namespace
 			gMadeWaiting.erase(gMadeWaiting.begin());
 		}
 		gMadeWaiting.push_back(std::move(a_note));
+	}
+
+	// player update, only while a note waits: a character's queued store is announced by nothing (TakeMagicLoads sees only magic
+	// objects), so each note looks again for its owner's stored 3D, taken once it is there, let go after kStoreWaitsMade updates
+	void SettleWaitingMade()
+	{
+		if (gMadeWaiting.empty()) {
+			return;
+		}
+		constexpr int kStoreWaitsMade = 30;
+		std::erase_if(gMadeWaiting, [](MadeNote& a_waiting) {
+			if (OwnerNotStored(a_waiting.owner)) {
+				if (++a_waiting.waited < kStoreWaitsMade) {
+					return false;
+				}
+			} else {
+				TakeMadeLight(a_waiting);
+			}
+			EndPending(a_waiting);
+			return true;
+		});
 	}
 
 	// TakeMagicLoads: this owner's 3D is stored now (or never will be): its waiting notes are taken or let go
@@ -805,6 +827,7 @@ namespace
 				Plugin::SweepKeptLights();
 				Plugin::TakeBodyNotes();  // the bodies that came or went on the game's loader threads (Events.cpp)
 				TakeMagicLoads();         // the projectiles, explosions and hazards that loaded on those threads
+				SettleWaitingMade();      // spell lights made before their character's 3D was stored, while any wait
 				UpdateBudgetLights();
 				Plugin::UpdateOptionLights();
 				HoldBudgetLightsOut();

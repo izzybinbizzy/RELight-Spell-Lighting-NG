@@ -647,11 +647,20 @@ namespace Plugin
 			}
 		}
 
-		// a settings file held unread: a change works this session and is not saved, and the player is told so on each page as in the log
+		// a settings file held unread, one line each: only what is saved to that file stays unsaved this session, the rest saves as usual
 		void DrawUnreadNotice()
 		{
-			if (SettingsUnread() || gPresetsUnread || Fade::FilesUnread()) {
-				MenuStyle::Warning(T("A settings file of this mod could not be read (the log names it). Changes made here work for this session but are not saved, and the file is left as it was."));
+			if (SettingsUnread()) {
+				MenuStyle::Warning(T("The settings file could not be read (the log names it). Changes to the menu's settings work this session but are not saved, and the file is left as it was."));
+			}
+			if (gPresetsUnread) {
+				MenuStyle::Warning(T("The presets file could not be read. Presets saved or deleted here work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::FadingUnread()) {
+				MenuStyle::Warning(T("The Fading file could not be read. Changes on the Fading and HUD pages work this session but are not saved, and the file is left as it was."));
+			}
+			if (Fade::Items::Unread()) {
+				MenuStyle::Warning(T("The Choose Your Own Color file could not be read. Colors picked there work this session but are not saved, and the file is left as it was."));
 			}
 		}
 
