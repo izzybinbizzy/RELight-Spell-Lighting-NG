@@ -54,6 +54,7 @@
 #include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
+#include "HandMerge.h"
 #include "RuntimeGuard.h"
 #include "ShieldWardWatch.h"
 
@@ -160,6 +161,7 @@ namespace
 		Plugin::DropHeldLights();
 		Plugin::DropRows();
 		Plugin::DropWaitingLoads();
+		HandMerge::Drop();
 		Fade::OnGameLoading();
 	}
 

@@ -27,6 +27,7 @@
 #include "Fade.h"
 #include "NoteRing.h"
 #include "Plugin.h"
+#include "HandMerge.h"
 
 #include <Windows.h>  // VirtualQuery, GetModuleHandleExW: whose code a VR call site's call leads into
 
@@ -247,6 +248,29 @@ namespace
 		a_light->world.translate = a_point;
 	}
 
+	// this frame's lights put at one point between her hands, one list per skeleton and pass (the shadow download's casters in
+	// her third / first-person skeleton, then Promote's hand lights in each view); main thread only, filled by the two passes below
+	// and merged once the fading module has written the frame's fades (MergeHerHands)
+	std::array<std::vector<RE::NiPointLight*>, 4> gMergeGroups;
+
+	void JoinMerge(std::size_t a_group, RE::NiLight* a_light)
+	{
+		auto* light = netimmerse_cast<RE::NiPointLight*>(a_light);
+		// a light held hidden (a switch, the budget, a far caster) draws nothing and stays out of the merge
+		if (light && !light->GetAppCulled()) {
+			gMergeGroups[a_group].push_back(light);
+		}
+	}
+
+	// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h)
+	void MergeHerHands()
+	{
+		for (auto& group : gMergeGroups) {
+			HandMerge::Merge(group);
+			group.clear();
+		}
+	}
+
 	// main thread, each frame: with both her hands lit and "A shadow from each hand" off, their shadow casters sit at one point
 	// between them, so she throws one shadow; otherwise each casts from out of its own palm (OutOfThePalm's place)
 	void PlaceHerShadow()
@@ -296,6 +320,7 @@ namespace
 			if (both) {
 				MoveTo(light, (node->world * LightKit::kHandPoint + other->world * LightKit::kHandPoint) * 0.5f);
 				gShadowsBetween.insert(light);
+				JoinMerge(skeleton == body ? 0 : 1, light);
 				continue;
 			}
 			// its own hand's place, out of her torso when an animation holds the hand against it (her third-person hands only: the
@@ -395,6 +420,7 @@ namespace
 				if (node && (node == left || node == right)) {
 					MoveTo(light, point);
 					between.push_back(light);
+					JoinMerge(first ? 3 : 2, light);
 				}
 			}
 		}
@@ -820,6 +846,8 @@ namespace
 	{
 		static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 		{
+			// her merged hand lights (MergeHerHands) back to their own values before anything of this frame reads or writes them
+			LightKit::Guarded("her hands merged, taken back", []() { HandMerge::TakeBack(); });
 			func(a_this, a_delta);
 			LightKit::Guarded("player update", [a_delta]() {
 				// each pass times itself after its own early return (LightKit::Cost::Pass)
@@ -841,6 +869,7 @@ namespace
 				// Brightness.cpp's NoteFadeWrite)
 				Plugin::UpdateBrightness(a_delta);
 				Fade::UpdateHands(a_delta);
+				MergeHerHands();               // after every writer of the hand lights' fades
 				Plugin::TickGroundLights();    // last: off Community Shaders the hand lights' twins copy this frame's numbers (GroundLights.cpp)
 				Plugin::TickBurningBanners();  // a banner the game said started or stopped burning (BurningBanners.cpp)
 				LightKit::Cost::FrameEnd();
