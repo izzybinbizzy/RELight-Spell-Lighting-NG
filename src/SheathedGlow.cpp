@@ -131,9 +131,11 @@ namespace Plugin
 		const auto*                camera = RE::PlayerCamera::GetSingleton();
 		const bool                 firstPerson = camera && camera->IsInFirstPerson();
 		const auto [scale, reachScale] = OwnLightScale();
+		// in first person both hands share the body node: one light there, not two at twice the strength
+		const bool oneInFirst = on && firstPerson && ThrallLook(her, false).has_value();
 		for (const bool left : { false, true }) {
 			auto&      held = gHeld[left ? 1 : 0];
-			const auto look = on ? ThrallLook(her, left) : std::nullopt;
+			const auto look = on && !(left && oneInFirst) ? ThrallLook(her, left) : std::nullopt;
 			auto*      node = look ? HandNode(third, left, firstPerson) : nullptr;
 			if (held.light && (!node || held.node.get() != node || held.key != look->key || held.light->parent != node)) {
 				Drop(held, scene);

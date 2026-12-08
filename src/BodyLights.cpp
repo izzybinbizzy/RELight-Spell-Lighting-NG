@@ -11,7 +11,7 @@
 // is on, or "Hand lights for" leaves
 // its actor out. Any art a spell plays as its casting art (the hand lights; a master spell's casting body art too) and a
 // weapon's enchantment art (held lights, Truman's enchantments) never get one. Body art that outlived its spell once kept a
-// light on for a day (Illuminated's CLAUDE.md, the lighting data's rules): this light lives exactly as long as the art does.
+// light on for a day: this light lives exactly as long as the art does.
 // Frozen Electrocuted Combustion's lit shaders on a body (a `body` line naming the shader's form) the same way; a frozen body
 // stays frozen and a burned one keeps smouldering, so on the "Frozen bodies" / "Burning bodies" fade-out picks their light
 // goes out a few seconds in (FecBodyFade).

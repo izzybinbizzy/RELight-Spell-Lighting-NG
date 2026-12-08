@@ -87,7 +87,7 @@ namespace Plugin
 		std::atomic<int>                  gWard{ 0 };
 		std::atomic<int>                  gHandsFor{ 0 };
 		std::atomic<bool>                 gAuto{ true };
-		std::atomic<bool>                 gAllOff{ false };  // his Performance switch (Illuminated's CLAUDE.md): every light of this mod off
+		std::atomic<bool>                 gAllOff{ false };  // the Performance switch: every light of this mod off
 		std::array<std::atomic<int>, 4>   gArt{};            // fire, frost, shock, healing art: 0 = the game's own (DataText::kPickNames)
 		std::atomic<bool>                 gDynamic{ true };
 		std::atomic<bool>                 gDynamicSession{ true };  // what this session's data was read with (FixDynamicLighting)
@@ -351,8 +351,10 @@ namespace Plugin
 				picksRead = picksRead || IsPickKey(key);
 				pulseRead = pulseRead || SameText(key, "PulseShapes");
 				dynamicRead = dynamicRead || SameText(key, "DynamicLighting");
-				// the glow limit's switch and count and Dim in daylight left the menu in 3.1: an older file's keys pass quietly
-				if (!SameText(key, "GlowLimit") && !SameText(key, "GlowLimitCount") && !SameText(key, "DimInDaylight") && !ApplySetting(key, *v)) {
+				// the glow limit's switch and count and Dim in daylight left the menu in 3.1, "A shadow from each hand" in 4.3: an older
+				// file's keys pass quietly
+				if (!SameText(key, "GlowLimit") && !SameText(key, "GlowLimitCount") && !SameText(key, "DimInDaylight") && !SameText(key, "HandShadows") &&
+					!ApplySetting(key, *v)) {
 					problems.push_back(std::format("{}: not a setting", key));
 				}
 			} else if (strengths) {

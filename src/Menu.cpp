@@ -212,8 +212,8 @@ namespace Plugin
 		void DrawStrength(Strength a_kind, bool a_ofSwitch);
 		void DrawVaerEffects();
 
-		// a switch's sliders behind a Settings button on its line, the way RE::Light's menu opens a row's settings (CLAUDE.md, BEHIND
-		// A SETTINGS BUTTON); the caller's PushID keeps each switch's popup apart
+		// a switch's sliders behind a Settings button on its line, the way RE::Light's menu opens a row's settings; the caller's PushID
+		// keeps each switch's popup apart
 		template <class F>
 		void SettingsButton(F&& a_sliders)
 		{
@@ -785,8 +785,14 @@ namespace Plugin
 			MenuStyle::Tip(T(
 				"How far the lights carry. 100% is the measured reach; Brightness sets how bright."));
 
-			// no switch stands for the ground effects, so their strength sits here, right under Reach
+			// no switch stands for the ground effects, and a kind whose option is not installed still applies: their strengths sit here,
+			// right under Reach
 			DrawStrength(Strength::kGround, false);
+			for (const auto kind : { Strength::kExplosions, Strength::kStreams, Strength::kGlows }) {
+				if (std::ranges::none_of(Options(), [kind](const Option& a_o) { return a_o.switchable && KindOfSwitch(a_o.name) == kind; })) {
+					DrawStrength(kind, false);
+				}
+			}
 
 			// Illuminated's "Other Light Mods" heading: CS Light loaded is one warning line, its how-to in the hover text; with Strange
 			// Runes loaded its switch hands the casting hands back to its runes
