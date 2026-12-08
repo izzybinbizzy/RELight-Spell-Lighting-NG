@@ -48,7 +48,9 @@ namespace Plugin
 		bool        switchable{ false };
 		// its switch: flipped by the menu (render thread), read on the main thread (every frame, and for each 3D the loads noted)
 		Relaxed<bool> on{ true };
-		std::size_t   meshes{ 0 }, bases{ 0 }, streams{ 0 };
+		// its own strength slider on its Configs line, 25-200 % on top of Brightness (Settings.cpp OptionStrengthOf); the same threads
+		Relaxed<int> strength{ 100 };
+		std::size_t  meshes{ 0 }, bases{ 0 }, streams{ 0 };
 		// counted every frame on the main thread, shown in the menu (render thread)
 		Relaxed<std::size_t> lit{ 0 }, heldOut{ 0 };
 	};
@@ -222,6 +224,7 @@ namespace Plugin
 	[[nodiscard]] const Hand* HandOfLight(const RE::TESObjectLIGH* a_light);                                // nullptr unless it is one of ours, in use
 	Dressed                   DressHandLight(RE::NiLight* a_light, const Hand& a_hand);                     // -> what it wrote (fade -1: no light)
 	void                      NoteHandLight(RE::NiLight* a_light, const std::string& a_key, int a_nature);  // a lit hand light, so a menu change reaches it (main thread)
+	[[nodiscard]] std::size_t HandOptionOf(const std::string& a_key);                                       // the option whose layer lights that hand now (kNone: none)
 	[[nodiscard]] int         NatureOfHand(const RE::Actor* a_actor, bool a_left);                          // the kind of the spell in that hand (NatureKind.h index), -1 for none
 	[[nodiscard]] bool        HandLightHeldOut(const RE::NiLight* a_light);                                 // put out by a switch until the next cast
 	[[nodiscard]] std::size_t HandLightsMade();
@@ -229,28 +232,44 @@ namespace Plugin
 	[[nodiscard]] std::size_t AutoHandEffects();  // spells lit by an automatic hand light now
 
 	// ------------------------------------------------------------------ Settings.cpp: the settings file
-	void                                     LoadSettings(bool a_log = true);  // a_log false: the quiet early read before the data (main.cpp)
-	[[nodiscard]] bool                       SettingsUnread() noexcept;        // the settings file is there and was not read whole: nothing saved this session
-	void                                     SaveSettings();
-	[[nodiscard]] int                        BrightnessPercent();
-	void                                     SetBrightnessPercent(int a_percent);
-	[[nodiscard]] float                      Brightness();
-	[[nodiscard]] int                        ReachPercent();
-	void                                     SetReachPercent(int a_percent);
-	[[nodiscard]] float                      Reach();
-	[[nodiscard]] std::size_t                GlowLimit();          // the most body glows on others lit at once, fixed per lighting (Settings.cpp)
-	[[nodiscard]] bool                       FecFrozenFadesOut();  // a body FEC froze: its glow fades a few seconds in (BodyLights.cpp)
-	void                                     SetFecFrozenFadesOut(bool a_on);
-	[[nodiscard]] bool                       FecBurningFadesOut();  // a body FEC burned: its glow fades once its flames die down
-	void                                     SetFecBurningFadesOut(bool a_on);
-	[[nodiscard]] bool                       HandLightsOn();
-	void                                     SetHandLightsOn(bool a_on);
-	[[nodiscard]] bool                       StrangeRunesLightOn();  // the Strange Runes switch (Settings.cpp)
-	void                                     SetStrangeRunesLightOn(bool a_on);
-	[[nodiscard]] bool                       StrangeRunesLoaded();  // StrangeRunes.esp's hand runes were found at data load
-	[[nodiscard]] bool                       StrangeRunesHands();   // the switch on and Strange Runes loaded: its runes light the casting hands
-	[[nodiscard]] bool                       ShadowFromEachHand();  // both hands lit: each casts its own shadow (Illuminated's same setting)
-	void                                     SetShadowFromEachHand(bool a_on);
+	void                      LoadSettings(bool a_log = true);  // a_log false: the quiet early read before the data (main.cpp)
+	[[nodiscard]] bool        SettingsUnread() noexcept;        // the settings file is there and was not read whole: nothing saved this session
+	void                      SaveSettings();
+	[[nodiscard]] int         BrightnessPercent();
+	void                      SetBrightnessPercent(int a_percent);
+	[[nodiscard]] float       Brightness();
+	[[nodiscard]] int         ReachPercent();
+	void                      SetReachPercent(int a_percent);
+	[[nodiscard]] float       Reach();
+	[[nodiscard]] std::size_t GlowLimit();          // the most body glows on others lit at once, fixed per lighting (Settings.cpp)
+	[[nodiscard]] bool        FecFrozenFadesOut();  // a body FEC froze: its glow fades a few seconds in (BodyLights.cpp)
+	void                      SetFecFrozenFadesOut(bool a_on);
+	[[nodiscard]] bool        FecBurningFadesOut();  // a body FEC burned: its glow fades once its flames die down
+	void                      SetFecBurningFadesOut(bool a_on);
+	[[nodiscard]] bool        HandLightsOn();
+	void                      SetHandLightsOn(bool a_on);
+	[[nodiscard]] bool        ThrallSheathedOn();  // the Flame Thrall keeps its hand glow while put away (SheathedGlow.cpp)
+	void                      SetThrallSheathedOn(bool a_on);
+	[[nodiscard]] bool        StrangeRunesLightOn();  // the Strange Runes switch (Settings.cpp)
+	void                      SetStrangeRunesLightOn(bool a_on);
+	[[nodiscard]] bool        StrangeRunesLoaded();   // StrangeRunes.esp's hand runes were found at data load
+	[[nodiscard]] bool        StrangeRunesHands();    // the switch on and Strange Runes loaded: its runes light the casting hands
+	[[nodiscard]] bool        HandAndStaffShadows();  // her hand and staff lights cast a shadow (Hooks.cpp PlaceHerShadow)
+	void                      SetHandAndStaffShadows(bool a_on);
+	[[nodiscard]] bool        HandShadowsAnchored();  // Anchored: one steady shadow from between her hands (Illuminated's same setting)
+	void                      SetHandShadowsAnchored(bool a_on);
+	// the Shadows page's Spells ticks, one per kind of spell light (Settings.cpp, HandMerge.h's kind bits)
+	enum class SpellShadow : int
+	{
+		kStreams,
+		kExplosions,
+		kGround,
+		kGlows,
+		kEnchanted
+	};
+	[[nodiscard]] bool                       SpellShadowOn(SpellShadow a_kind);
+	void                                     SetSpellShadowOn(SpellShadow a_kind, bool a_on);
+	[[nodiscard]] std::uint32_t              SpellShadowKinds();    // the ticked kinds' bits, for HandMerge::Carry
 	[[nodiscard]] int                        VaerEffectsPercent();  // VAE Reborn's swirls, percent of its own (gVaeEffects x100)
 	void                                     SetVaerEffectsPercent(int a_percent);
 	[[nodiscard]] bool                       BurnEmBannersLoaded();        // BurnEmBanners.esp is loaded
@@ -301,7 +320,13 @@ namespace Plugin
 	[[nodiscard]] int   StrengthPercent(Strength a_kind);
 	void                SetStrengthPercent(Strength a_kind, int a_percent);
 	[[nodiscard]] float StrengthOf(Strength a_kind);  // 1 for kNone
-	[[nodiscard]] int   WardColor();                  // 0 vanilla blue, 1 white (Wards.cpp)
+	// the kind whose strength a Configs switch carries on its line (Explosions, Projectile Lights, Cloaks); kNone: its own slider
+	[[nodiscard]] Strength KindOfSwitch(std::string_view a_option);
+	// an option's own strength slider (every Configs switch but the kinds'): 25-200 %, the same for every file of its pack
+	[[nodiscard]] int   OptionStrengthPercent(std::size_t a_option);
+	void                SetOptionStrengthPercent(std::size_t a_option, int a_percent);
+	[[nodiscard]] float OptionStrengthOf(std::size_t a_option);  // 1 for kNone and for a kind's switch
+	[[nodiscard]] int   WardColor();                             // 0 vanilla blue, 1 white (Wards.cpp)
 	void                SetWardColor(int a_color);
 	void                SetOptionOn(std::size_t a_index, bool a_on);
 	// Illuminated's settings, ported (his "add everything from illuminated into relight ... sister mods"). The lighting is
@@ -364,8 +389,9 @@ namespace Plugin
 	void NoteCutoffWrite(const RE::NiPointLight* a_light, float a_before, float a_after);
 	// a_hand: a hand light this plugin made (never one of RE::Light's flickering lights); a_dressed: what its dress wrote
 	// (DressHandLight), its Brightness bases - fade -1: none known, its values when this pass next meets it
+	// a_option: the option whose own strength slider a hand light answers to (kNone: none)
 	void RememberLight(RE::NiLight* a_light, const HandFx* a_fx = nullptr, Pulse::Kind a_kind = Pulse::Kind::kNone, bool a_hand = false,
-		Dressed a_dressed = {});
+		Dressed a_dressed = {}, std::size_t a_option = kNone);
 
 	// ------------------------------------------------------------------ Streams.cpp: sprays, beams, breath shouts
 	void RaiseStreamLights();    // once, after the data is read and the lighting found, BEFORE MakeHandLights
@@ -379,6 +405,8 @@ namespace Plugin
 	[[nodiscard]] bool        IsSprayLight(const RE::TESObjectLIGH* a_light);
 	// the light RE::Light (or the game) makes for a projectile a `stream` line names: ours for the sliders
 	[[nodiscard]] bool IsStreamObject(const RE::TESObjectREFR* a_ref);
+	// main thread: Choose Your Own Color for a flying projectile - its spell's choice, else its staff's (black when off, none on Auto)
+	[[nodiscard]] std::optional<RE::NiColor> FiredChoice(const RE::TESObjectREFR* a_ref);
 
 	// ------------------------------------------------------------------ Rows.cpp: a row of small lights along a bolt / spray / cone
 	struct RowRecipe
@@ -438,10 +466,8 @@ namespace Plugin
 	void                                                                                 NoteSliderLook() noexcept;               // any thread: the sliders' walk looks for a few frames (Brightness.cpp)
 	[[nodiscard]] const std::vector<RE::FormID>&                                         DrawnActorIds();                         // main thread: the actors with their hands out (Held.cpp)
 	void                                                                                 NoteActorLoaded() noexcept;              // any thread: an actor's 3D came in, it may arrive with its weapon out (Held.cpp)
-	// the optional Bottled Shaders shadow download is installed (its marker file): her hand lights and Candlelight cast shadows
+	// the optional Bottled Shaders shadow download is installed (its marker file): Candlelight's body light casts a shadow
 	[[nodiscard]] bool ShadowPatch();
-	// a hand light record's twin that casts a shadow (her own lights, with ShadowPatch), else the record itself; any thread
-	[[nodiscard]] RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light);
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);
@@ -467,6 +493,12 @@ namespace Plugin
 	[[nodiscard]] std::uint32_t SettingsGeneration();  // bumped by every setting / switch change: a pass waiting on events looks again
 	[[nodiscard]] std::size_t   LiveBodyLights();
 	[[nodiscard]] std::size_t   BodyLightsMade();
+
+	// ------------------------------------------------------------------ SheathedGlow.cpp: the Flame Thrall's glow while put away
+	void NoteSheathedGlow() noexcept;  // any thread: her hands, an equip, the camera or a setting changed - the pass looks until they settle
+	void WatchHerHands();              // at data load: her own draw / sheathe slot (not on VR)
+	void TickSheathedGlow();           // every frame after UpdateBodyLights; returns at once unless noted
+	void DropSheathedGlow();           // a game loads or a loading screen ends: the light let go, made again by the next pass
 
 	// ------------------------------------------------------------------ Wards.cpp: one ward, one dome, and its color
 	void                                     ApplyWards(const char* a_why);  // one dome per ward and the color pick; nothing while Dynamic Wards is loaded

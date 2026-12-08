@@ -63,6 +63,7 @@ namespace Plugin
 			RE::NiPointer<RE::BSLight>       light;
 			const RowRecipe*                 recipe{ nullptr };
 			RE::FormID                       spell{ 0 };  // its Lights by Item color, read after the cone is gone too
+			RE::FormID                       staff{ 0 };  // the staff that fired it: its pick when the spell has none
 			RE::NiPoint3                     launch;
 			RE::NiPoint3                     spot;
 			float                            sinceEnd{ -1.0f };  // seconds since the cone ended; below 0 while it flies
@@ -301,9 +302,10 @@ namespace Plugin
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
+			const auto* weapon = proj ? proj->GetProjectileRuntimeData().weaponSource : nullptr;
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, a_ref->GetPosition(), a_ref->GetPosition(), -1.0f,
-				NatureIndexOf(a_ref->GetBaseObject()) });
+				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, weapon && weapon->IsStaff() ? weapon->GetFormID() : 0,
+				a_ref->GetPosition(), a_ref->GetPosition(), -1.0f, NatureIndexOf(a_ref->GetBaseObject()) });
 			return true;
 		}
 
@@ -327,14 +329,18 @@ namespace Plugin
 			}
 			const auto& rec = *a_c.recipe;
 			const bool  isl = InverseSquare();
-			// a cone's cloud is a stream's light too: the streams' strength reaches it
-			const float brightNow = Brightness() * VanillaStrength() * StrengthOf(Strength::kStreams);
+			// a cone's cloud is a stream's light too: the streams' strength reaches it, and its switch's own
+			const float brightNow = Brightness() * VanillaStrength() * StrengthOf(Strength::kStreams) * OptionStrengthOf(rec.option);
 			// one light, not a row: where the inverse-square cap holds, its reach (and with it that cap) is its own
 			const float reach = rec.reach * Reach() * (isl ? BeamRow::gTune.cloudReachShaders.load(std::memory_order_relaxed) : RowReachFor(LightingFound()));
 			const float steady = BeamRow::Steady(rec.fade * brightNow * RowStrengthFor(LightingFound()), isl ? IslTop(reach) * (std::min)(brightNow, 1.0f) : 0.0f);
 			RE::NiColor color = rec.color;
-			if (const auto own = a_c.spell ? Fade::Items::ChoiceColor(a_c.spell) : std::nullopt) {
-				color = *own;  // the spell's Lights by Item color
+			auto        own = a_c.spell ? Fade::Items::ChoiceColor(a_c.spell) : std::nullopt;
+			if (!own && a_c.staff) {
+				own = Fade::Items::ChoiceColor(a_c.staff);
+			}
+			if (own) {
+				color = *own;  // the spell's or staff's chosen color
 			}
 			color = VanillaLook(color);  // after the override, as the caster light (Brightness.cpp)
 			// its nature kind switched off: dark, still tracked, so it lights again if the kind comes back on before it fades
@@ -363,9 +369,7 @@ namespace Plugin
 		// holds none of the scene's row lights a lit row could use
 		bool SpellRowOff(const RE::TESObjectREFR* a_ref)
 		{
-			const auto* proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
-			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
-			const auto  own = spell ? Fade::Items::ChoiceColor(spell->GetFormID()) : std::nullopt;
+			const auto own = FiredChoice(a_ref);
 			// a spray of a nature kind switched off wears no row either
 			return (own && own->red <= 0.0f && own->green <= 0.0f && own->blue <= 0.0f) ||
 			       (a_ref && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(a_ref->GetBaseObject())));
@@ -488,15 +492,14 @@ namespace Plugin
 				                                    rec.color;
 				auto*           fired = live.ref ? live.ref->As<RE::Projectile>() : nullptr;
 				auto*           spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (spell) {
-					if (const auto own = Fade::Items::ChoiceColor(spell->GetFormID())) {
-						color = *own;  // the spell's Lights by Item color reaches its row too
-					}
+				if (const auto own = FiredChoice(fired)) {
+					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				color = VanillaLook(color);
 				// under Realistic the row pulses in its spell's shape, as the hand casting it does (BeamRow::Pulsing)
-				const auto kind = flickers && PulseRealistic() ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
-				const auto seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
+				const auto  kind = flickers && PulseRealistic() ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
+				const auto  seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
+				const float own = OptionStrengthOf(rec.option);  // its switch's own strength (1 for Projectile Lights, the streams' kind)
 				for (std::size_t i = 0; i < live.lights.size(); ++i) {
 					auto* light = live.lights[i] ? netimmerse_cast<RE::NiPointLight*>(live.lights[i]->light.get()) : nullptr;
 					if (!light) {
@@ -510,9 +513,9 @@ namespace Plugin
 					const auto& s = row[i];
 					const float reach = s.reach * reachPct * RowReachFor(LightingFound());
 					// at full strength five lights wash a stream out white off Community Shaders
-					const float want = rec.fade * s.strength * bright * (isl ? 1.0f : kRowPlain);
+					const float want = rec.fade * s.strength * bright * own * (isl ? 1.0f : kRowPlain);
 					// a dimmer Brightness lowers the cap too, so the sliders still reach a capped row
-					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(brightNow, 1.0f) : 0.0f);
+					const float steady = BeamRow::Steady(want, isl ? IslTop(reach) * (std::min)(brightNow * own, 1.0f) : 0.0f);
 					Dress(light, color, steady * (flickers ? BeamRow::Pulsing(kind, seconds, i, seed) : 1.0f), reach, isl);
 					light->local.translate = toLocal * (axis.start + axis.dir * (s.along * length));  // on the path, in the root's units
 					if (static std::size_t told = 0; told < 6) {
@@ -525,6 +528,20 @@ namespace Plugin
 				}
 			}
 		}
+	}
+
+	std::optional<RE::NiColor> FiredChoice(const RE::TESObjectREFR* a_ref)
+	{
+		const auto* proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
+		if (!proj) {
+			return std::nullopt;
+		}
+		const auto& data = proj->GetProjectileRuntimeData();
+		if (const auto own = data.spell ? Fade::Items::ChoiceColor(data.spell->GetFormID()) : std::nullopt) {
+			return own;
+		}
+		// a staff fires its enchantment: the choice is the staff's own
+		return data.weaponSource && data.weaponSource->IsStaff() ? Fade::Items::ChoiceColor(data.weaponSource->GetFormID()) : std::nullopt;
 	}
 
 	void SetRowRecipes(std::unordered_map<RE::FormID, RowRecipe>&& a_recipes)

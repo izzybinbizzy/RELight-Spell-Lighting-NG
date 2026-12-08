@@ -34,9 +34,11 @@ namespace Plugin
 			const HandFx*              fx{ nullptr };
 			Pulse::Kind                kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
 			std::optional<RE::NiColor> tint;
+			std::optional<RE::NiColor> chosen{};         // a spray's light: its spell's or staff's Choose Your Own Color pick, read each walk
 			const RE::TESBoundObject*  from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
 			std::uint32_t              tintEpoch{ 0 };
 			Strength                   strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
+			std::size_t                option{ kNone };              // the switch whose own strength it answers to; an enchantment light's is asked each frame
 			GroundElement::Element     element{};                    // a ground spell's element, by its hazard's model: [Ground Effects]
 			float                      base{ 0.0f };                 // the fade RE::Light last gave it
 			float                      peak{ 0.0f };                 // the most it gave: held while Dynamic Lighting is off, if it flickers
@@ -44,6 +46,7 @@ namespace Plugin
 			bool                       flickers{ false };            // RE::Light moved that phase: a flickering config, not a one-shot fade
 			bool                       ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
 			bool                       outByUs{ false };             // culled here because its body went: it comes back if its body does
+			bool                       spray{ false };               // a spray's or bolt's own light: a Choose Your Own Color pick colors it
 			bool                       rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
 			float                      written{ -1.0f };             // the fade we last wrote
 			float                      baseRadius{ 0.0f };           // the reach RE::Light last gave it
@@ -111,7 +114,8 @@ namespace Plugin
 			const HandFx* fx{ nullptr };
 			Pulse::Kind   kind{ Pulse::Kind::kNone };
 			bool          hand{ false };
-			Dressed       dressed{};  // what its dress wrote (fade -1: none known)
+			Dressed       dressed{};        // what its dress wrote (fade -1: none known)
+			std::size_t   option{ kNone };  // a hand light: the option whose layer lights it
 		};
 		std::vector<Made> gNew;  // lights made since the last frame
 
@@ -259,7 +263,9 @@ namespace Plugin
 			if (colorRewritten) {
 				a_s.baseDiffuse = data.diffuse;  // RE::Light (or the hand light) gave it this color: the new base
 			}
-			const RE::NiColor own = a_s.tint ? *a_s.tint : a_s.baseDiffuse;
+			// the player's own pick for the spell or staff that fired it wins over the art pick (black when it is Off)
+			const RE::NiColor own = a_s.chosen ? *a_s.chosen : a_s.tint ? *a_s.tint :
+			                                                              a_s.baseDiffuse;
 			// every light keeps its own color, on Vanilla stronger (his 384, as Illuminated)
 			const RE::NiColor color = VanillaLook(a_hue ? LightKit::FleshFx::Shown(*a_hue, own) : own);
 			const bool        again = pulses || (fadeRewritten && (a_scale != 1.0f || !dynamic)) || (radiusRewritten && a_reach != 1.0f) ||
@@ -291,12 +297,12 @@ namespace Plugin
 		}
 	}
 
-	void RememberLight(RE::NiLight* a_light, const HandFx* a_fx, Pulse::Kind a_kind, bool a_hand, Dressed a_dressed)
+	void RememberLight(RE::NiLight* a_light, const HandFx* a_fx, Pulse::Kind a_kind, bool a_hand, Dressed a_dressed, std::size_t a_option)
 	{
 		if (a_light) {
 			KeepLight(a_light);
 			std::lock_guard l{ gNewLock };
-			gNew.push_back({ a_light, a_fx, a_kind, a_hand, a_dressed });
+			gNew.push_back({ a_light, a_fx, a_kind, a_hand, a_dressed, a_option });
 			gNewAny.store(true, std::memory_order_relaxed);
 		}
 	}
@@ -390,6 +396,7 @@ namespace Plugin
 				if (m.hand) {
 					s.ours = true;
 					s.flickers = false;
+					s.option = m.option;
 					// made or re-dressed: what its dress wrote is its base - a pass that scaled it before this list came round (the
 					// fading module, the frame it was made) is never baked in; nothing known: its values now (rebase)
 					s.rebase = !(m.dressed.fade >= 0.0f);
@@ -462,10 +469,14 @@ namespace Plugin
 					niLight->fadeAmount = kMovingLightMark;
 				}
 				KeepLight(niLight);
-				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(base), .from = base, .tintEpoch = epoch, .strength = StrengthOfBase(base), .element = ElementOfBase(base) }).first;
+				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(base), .from = base, .tintEpoch = epoch, .strength = StrengthOfBase(base), .option = OptionOf(base), .element = ElementOfBase(base) }).first;
+				it->second.spray = IsSprayProjectileLight(base);
 			} else if (it->second.tintEpoch != epoch && it->second.from) {
 				it->second.tint = TintOf(it->second.from);
 				it->second.tintEpoch = epoch;
+			}
+			if (it->second.spray) {
+				it->second.chosen = FiredChoice(ReferenceOf(niLight));
 			}
 			// a light of ours left on a body the game has taken away goes out with it: the caster's 3D slot wakes this walk when he goes
 			if (OnGoneBody(niLight)) {
@@ -491,7 +502,9 @@ namespace Plugin
 			const bool  ground = kind == Strength::kGround;
 			const float groundStrength = ground ? GroundElement::StrengthOf(it->second.element) : 1.0f;
 			const float groundReach = ground ? GroundElement::ReachOf(it->second.element) : 1.0f;
-			const bool  again = Apply(niLight, it->second, scale * StrengthOf(kind) * groundStrength, reach * groundReach, dt, enchant ? FleshHueOf(niLight) : nullptr);
+			// its switch's own strength on the Configs page (1 for the kinds' switches, whose kind is taken above)
+			const float own = OptionStrengthOf(enchant ? EnchantOptionOf(niLight) : it->second.option);
+			const bool  again = Apply(niLight, it->second, scale * StrengthOf(kind) * groundStrength * own, reach * groundReach, dt, enchant ? FleshHueOf(niLight) : nullptr);
 			// a hidden light keeps no walk awake (a casting light the game keeps culled while its spell stays selected):
 			// a draw or an art's start wakes the walk when it shows
 			ours = ours || (again && !niLight->GetAppCulled());

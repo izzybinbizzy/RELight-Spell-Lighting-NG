@@ -291,7 +291,7 @@ namespace Plugin
 					gLive.erase(farthest);
 					gCapWaiting = true;  // the one it lost to may move away
 				}
-				const float       fade = body->fade * a_scale * t.fec;
+				const float       fade = body->fade * a_scale * t.fec * OptionStrengthOf(body->option);  // its switch's own strength too
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
 				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download
@@ -348,7 +348,7 @@ namespace Plugin
 		void RetuneLit(float a_scale, float a_reachScale)
 		{
 			for (auto& v : gLive) {
-				const float fade = v.body->fade * a_scale * v.fec;
+				const float fade = v.body->fade * a_scale * v.fec * OptionStrengthOf(v.body->option);
 				const float reach = v.body->radius * a_reachScale;
 				if (fade != v.written || reach != v.wroteReach) {
 					RetuneOwnLight(v.light.get(), *v.body, fade, reach, reach != v.wroteReach);
@@ -463,21 +463,17 @@ namespace Plugin
 			todo.push_back({ art, body, RE::NiPointer<RE::NiNode>(node), actor == player, actor->GetFormID(), distSq, fec });
 		};
 		if (!hidden && (look || !gLive.empty())) {
-			// the game's lock only with something to read: its effect threads wait on it. Every art leaving the game's list passes its
-			// Detach hook (Hooks.cpp ArtDetach, both kinds), which asks for a look: with none asked under the lock, each lit address is
-			// still in the list, so alive and never torn down. One asked since this pass began walks the list now (the lock lets the
-			// thread that holds it take it again)
+			// the game's lock only with something to read: its effect threads wait on it. Only what the game's own list hands over is
+			// read: a lit address may name an effect the game already freed, so between looks it is only compared (Illuminated's
+			// ArtLights.cpp TickArtLights). The lock lets the thread that holds it take it again
 			RE::BSSpinLockGuard locker(lists->magicEffectsLock);
-			if (look || gLookNow.load(std::memory_order_relaxed) || gArtStarted.load(std::memory_order_relaxed)) {
-				lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+			const bool          all = look || gLookNow.load(std::memory_order_relaxed) || gArtStarted.load(std::memory_order_relaxed);
+			lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+				if (all || std::ranges::any_of(gLive, [a_effect](const Live& v) { return static_cast<const RE::BSTempEffect*>(v.art) == a_effect; })) {
 					consider(a_effect);
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
-			} else {
-				for (const auto& v : gLive) {
-					consider(const_cast<RE::ReferenceEffect*>(v.art));
 				}
-			}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
 		}
 		if (look && noBody && gBodyLooks.load(std::memory_order_relaxed) > 0) {
 			gBodyLooks.fetch_sub(1, std::memory_order_relaxed);

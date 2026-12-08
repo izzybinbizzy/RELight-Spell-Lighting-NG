@@ -118,14 +118,17 @@ namespace
 		Plugin::ReadLighting();  // before the hand lights: off Community Shaders they are drawn plain
 		// the element each model's own magic effects give it (keywords, else resist values): the nature switches ask it first
 		SKSE::log::info("effect elements: {} model(s) take their element from the game's own records", EffectElements::Build());
-		Plugin::RaiseStreamLights();        // 2.3: the sprays' and bolts' raised copies - before the hand lights remember each effect's own light
+		Plugin::RaiseStreamLights();  // 2.3: the sprays' and bolts' raised copies - before the hand lights remember each effect's own light
+		// a Choose Your Own Color change reaches a spray already in flight: the sliders' walk wears it (Brightness.cpp Apply)
+		Fade::Items::ListenChoices([]() { Plugin::NoteSliderLook(); });
 		Plugin::ApplyWards("data loaded");  // before the hand lights: a silenced ward effect must not get one
 		Plugin::FindStrangeRunes();         // before the hand lights: with its switch on they step aside
 		Plugin::MakeHandLights();
 		Plugin::VaerSwirls();       // after LoadData: it needs to know whether the VAER Reborn option is installed
 		LightKit::FleshFx::Find();  // which flesh spells wear FleshFX's look: their lights take its hue (Brightness.cpp)
 		Plugin::InstallLateHooks();
-		Plugin::WatchEvents();  // the weapon draws and her cell changes that the held lights and the weapon-light give-back wait for
+		Plugin::WatchEvents();    // the weapon draws and her cell changes that the held lights and the weapon-light give-back wait for
+		Plugin::WatchHerHands();  // her own draws and sheathes wake the Flame Thrall's glow while put away (SheathedGlow.cpp)
 		Plugin::MakeBurnEmGlobal();
 		Plugin::WatchBurningBanners();  // Burn'em Banners: a burning banner wears our fire light (BurningBanners.cpp)
 		Plugin::WatchRadiantBow();      // Radiant Bow: our lights on its bow and Sky Rune follow its color picks (RadiantBowColors.cpp)
@@ -158,6 +161,7 @@ namespace
 		Plugin::DropGroundLights();
 		Plugin::DropBurningBanners();
 		Plugin::DropBodyLights();
+		Plugin::DropSheathedGlow();
 		Plugin::DropHeldLights();
 		Plugin::DropRows();
 		Plugin::DropWaitingLoads();

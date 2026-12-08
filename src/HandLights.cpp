@@ -54,15 +54,14 @@ namespace Plugin
 			int          nature{ -1 };      // the nature kind of the spell it was made for (NatureKind.h index), -1 for none
 		};
 
-		std::mutex                                                       gLock;
-		std::vector<Target>                                              gTargets;
-		std::vector<Live>                                                gLive;
-		std::unordered_map<std::string, RE::TESObjectLIGH*>              gCopies;
-		std::unordered_map<const RE::TESObjectLIGH*, const Hand*>        gInUse;
-		std::size_t                                                      gLit = 0, gAutoLit = 0;
-		std::map<std::string, Hand, std::less<>>                         gAutoHands;    // "auto r,g,b" -> its hand (stable: a map's nodes never move)
-		std::unordered_map<std::string, RE::TESObjectLIGH*>              gAutoCopies;   // the same key -> its light record
-		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gShadowTwins;  // a copy -> its shadow-casting twin (ShadowPatch)
+		std::mutex                                                gLock;
+		std::vector<Target>                                       gTargets;
+		std::vector<Live>                                         gLive;
+		std::unordered_map<std::string, RE::TESObjectLIGH*>       gCopies;
+		std::unordered_map<const RE::TESObjectLIGH*, const Hand*> gInUse;
+		std::size_t                                               gLit = 0, gAutoLit = 0;
+		std::map<std::string, Hand, std::less<>>                  gAutoHands;   // "auto r,g,b" -> its hand (stable: a map's nodes never move)
+		std::unordered_map<std::string, RE::TESObjectLIGH*>       gAutoCopies;  // the same key -> its light record
 
 		[[nodiscard]] bool AutoKey(std::string_view a_key) { return a_key.starts_with(kAutoPrefix); }
 
@@ -321,19 +320,6 @@ namespace Plugin
 			return byPath;
 		}
 
-		// every copy - the automatic ones a re-find adds too - gets its shadow-casting twin once (gLock held)
-		void TwinCopies()
-		{
-			for (const auto* copies : { &gCopies, &gAutoCopies }) {
-				for (auto* copy : *copies | std::views::values) {
-					if (!gShadowTwins.contains(copy)) {
-						if (auto* twin = LightKit::NewForm<RE::TESObjectLIGH>()) {
-							gShadowTwins.emplace(copy, twin);
-						}
-					}
-				}
-			}
-		}
 	}
 
 	void RefindHandLights()
@@ -354,9 +340,6 @@ namespace Plugin
 		{
 			std::lock_guard l{ gLock };
 			byPath = FindTargets(false);
-			if (ShadowPatch()) {
-				TwinCopies();  // a re-find may have made new automatic copies
-			}
 			n = gTargets.size();
 		}
 		SKSE::log::info("hand lights: re-found - {} magic effect(s) wear one of their meshes ({} by full path)", n, byPath);
@@ -389,11 +372,6 @@ namespace Plugin
 				++made;
 			}
 			byPath = FindTargets(true);  // data load: no game thread runs a light hook yet
-			gShadowTwins.clear();
-			if (ShadowPatch()) {
-				TwinCopies();
-				SKSE::log::info("hand lights: the Bottled Shaders shadow download is installed - {} shadow twin(s) for her hands", gShadowTwins.size());
-			}
 		}
 		SKSE::log::info(
 			"hand lights: {} light(s) made in memory, {} failed; {} magic effect(s) wear one of their meshes ({} by "
@@ -443,13 +421,6 @@ namespace Plugin
 					gInUse[copy] = &gAutoHands.find(key)->second;
 				}
 			}
-			// each shadow twin takes its copy's numbers here, on the main thread, never in the light hook (a loader thread may be
-			// making a light from the twin while another writes it)
-			for (auto& [copy, twin] : gShadowTwins) {
-				twin->data = copy->data;
-				twin->data.flags.set(RE::TES_LIGHT_FLAGS::kOmniShadow);
-				twin->fade = copy->fade;
-			}
 			std::size_t autoLit = 0;
 			// the keys of spells of a nature kind switched off, and of the rest: a hand's light whose key only the first hold goes out now
 			std::unordered_set<std::string> natureOffKeys, natureOnKeys;
@@ -498,7 +469,7 @@ namespace Plugin
 						live.heldOut = false;
 					}
 					const auto dressed = DressHandLight(live.light, *h);
-					RememberLight(live.light, HandFxOf(h->key), Pulse::Kind::kNone, true, dressed);
+					RememberLight(live.light, HandFxOf(h->key), Pulse::Kind::kNone, true, dressed, h->option);
 				} else if (!live.heldOut) {
 					live.light->SetAppCulled(true);
 					live.heldOut = true;
@@ -508,6 +479,7 @@ namespace Plugin
 		if (a_log) {
 			SKSE::log::info("hand lights: {} magic effect(s) lit by this mod, {} left with their own light", lit, given);
 		}
+		NoteSheathedGlow();  // the Flame Thrall's light while put away follows the same switches
 	}
 
 	bool ShadowPatch()
@@ -517,14 +489,6 @@ namespace Plugin
 			return std::filesystem::exists("Data/SKSE/Plugins/RELightSpellLightingNG/Bottled Shaders Shadows.ini", ec);
 		}();
 		return on;
-	}
-
-	RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light)
-	{
-		// the twin carries the copy's numbers as the menu last set them, plus the engine's omni shadow flag (ApplyHandLights)
-		std::lock_guard l{ gLock };
-		const auto      it = a_light ? gShadowTwins.find(a_light) : gShadowTwins.end();
-		return it == gShadowTwins.end() ? a_light : it->second;
 	}
 
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)
@@ -595,6 +559,13 @@ namespace Plugin
 	}
 
 	// main thread (main.cpp NoteMagicLight)
+	std::size_t HandOptionOf(const std::string& a_key)
+	{
+		std::lock_guard l{ gLock };
+		const Hand*     h = Picked(Winner(a_key));
+		return h ? h->option : kNone;
+	}
+
 	void NoteHandLight(RE::NiLight* a_light, const std::string& a_key, int a_nature)
 	{
 		if (!a_light) {

@@ -15,6 +15,7 @@
 
 #include "Fade.h"
 #include "FadeFormText.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 
 #include "DevBenchGlue.h"
@@ -91,6 +92,15 @@ namespace Plugin
 						{ "calls", s.calls.load(std::memory_order_relaxed) } });
 				}
 			}
+			// her shadow step (HandMerge): sums, so a test takes the mean of a stretch from two reads
+			const auto& step = HandMerge::gReading;
+			out["herShadow"] = { { "armed", HandMerge::gAimArmed.load(std::memory_order_relaxed) },
+				{ "shifts", step.shifts.load(std::memory_order_relaxed) }, { "shiftSum", step.shiftSum.load(std::memory_order_relaxed) },
+				{ "lastShift", step.lastShift.load(std::memory_order_relaxed) }, { "worstShift", step.worstShift.load(std::memory_order_relaxed) },
+				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
+				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
+				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "handsCut", step.cuts.load(std::memory_order_relaxed) },
+				{ "lastRoots", step.lastRoots.load(std::memory_order_relaxed) } };
 			out["options"] = json::array();
 			for (const auto& o : Options()) {
 				out["options"].push_back({ { "id", o.id }, { "name", o.name }, { "switchable", o.switchable }, { "on", o.on.load() },

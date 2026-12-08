@@ -486,7 +486,7 @@ namespace Plugin
 				}
 				continue;
 			}
-			const float       fade = w.held->fade * scale;
+			const float       fade = w.held->fade * scale * OptionStrengthOf(w.held->option);  // its switch's own strength too
 			const float       reach = w.held->radius * reachScale;
 			RE::NiPointLight* light = nullptr;
 			// placed before it is hung, so its first frame already lights from the blade
@@ -518,7 +518,7 @@ namespace Plugin
 		}
 		// the sliders reach a light already hung
 		for (auto& v : gLive) {
-			const float fade = v.held->fade * scale;
+			const float fade = v.held->fade * scale * OptionStrengthOf(v.held->option);
 			const float reach = v.held->radius * reachScale;
 			if (fade != v.written || reach != v.wroteReach) {
 				RetuneOwnLight(v.light.get(), *v.held, fade, reach, reach != v.wroteReach);

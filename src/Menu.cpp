@@ -209,18 +209,49 @@ namespace Plugin
 		bool gFecLoaded = false;  // read once at RegisterMenu (the main thread): the menu never asks the data handler
 		void DrawFrozenPick();
 		void DrawWardPick(bool a_beside);
-		void DrawStrength(Strength a_kind, bool a_beside);
+		void DrawStrength(Strength a_kind, bool a_ofSwitch);
+		void DrawVaerEffects();
 
-		// the switch each kind's strength sits beside (bd.5: a setting's own control on its line, to its right)
-		[[nodiscard]] Strength StrengthBeside(std::string_view a_option)
+		// a switch's sliders behind a Settings button on its line, the way RE::Light's menu opens a row's settings (CLAUDE.md, BEHIND
+		// A SETTINGS BUTTON); the caller's PushID keeps each switch's popup apart
+		template <class F>
+		void SettingsButton(F&& a_sliders)
 		{
-			if (a_option == "Explosions") {
-				return Strength::kExplosions;
+			ImGuiMCP::SameLine(0.0f, 24.0f);
+			if (ImGuiMCP::SmallButton(T("Settings"))) {
+				ImGuiMCP::OpenPopup("sliders");
 			}
-			if (a_option == "Projectile Lights") {
-				return Strength::kStreams;
+			MenuStyle::Tip(T("Opens this option's brightness settings."));
+			if (ImGuiMCP::BeginPopup("sliders")) {
+				a_sliders();
+				ImGuiMCP::EndPopup();
 			}
-			return a_option == "Cloaks" ? Strength::kGlows : Strength::kNone;
+		}
+
+		// a Configs switch's own strength, in its Settings popup; the kinds' switches carry their kind's instead
+		void DrawOptionStrength(std::size_t a_index)
+		{
+			ImGuiMCP::SetNextItemWidth(180.0f);
+			int v = OptionStrengthPercent(a_index);
+			if (ImGuiMCP::SliderInt(T("Strength"), &v, 25, 200, "%d%%")) {
+				SetOptionStrengthPercent(a_index, v);
+			}
+			if (ImGuiMCP::IsItemDeactivatedAfterEdit()) {
+				SaveSettings();
+			}
+			MenuStyle::Tip(T("How bright this option's lights are, on top of Brightness. 100% is the default."));
+		}
+
+		// VAER Reborn's swirls, in its Settings popup under its strength
+		void DrawVaerEffects()
+		{
+			ImGuiMCP::SetNextItemWidth(180.0f);
+			int vae = VaerEffectsPercent();
+			if (ImGuiMCP::SliderInt(T("Enchantment effects"), &vae, 0, 400, "%d%%")) {
+				SetVaerEffectsPercent(vae / 25 * 25);
+				SaveSettings();
+			}
+			MenuStyle::Tip(T("How bright VAER Reborn's enchantment effects are; 100 is VAER's own. A drawn weapon changes when drawn again."));
 		}
 
 		// the switches of one page: every option with a switch that belongs there, once per id (a pack split across the downloads is
@@ -265,7 +296,6 @@ namespace Plugin
 			}
 			std::string shown{ a_open };  // a heading the page already drew
 			bool        wardShown = false;
-			std::array  strengthShown{ false, false, false };  // explosions, streams, glows
 			for (const auto& row : rows) {
 				auto& o = opts[row.index];
 				if (row.heading.text != shown) {
@@ -297,6 +327,19 @@ namespace Plugin
 				} else {
 					ImGuiMCP::TextDisabled(T("%zu lit"), lit);
 				}
+				// every switch of the Configs page carries a strength behind its Settings button: its kind's, or its own
+				if (a_page == Page::kConfigs || a_page == Page::kEnchantments) {
+					SettingsButton([&] {
+						if (const auto kind = KindOfSwitch(o.name); kind != Strength::kNone) {
+							DrawStrength(kind, true);
+						} else {
+							DrawOptionStrength(row.index);
+						}
+						if (o.name == "VAER Reborn") {
+							DrawVaerEffects();
+						}
+					});
+				}
 				if (a_page == Page::kConfigs && gFecLoaded && o.name == "Frozen Electrocuted Combustion") {
 					DrawFrozenPick();
 				}
@@ -304,35 +347,6 @@ namespace Plugin
 					DrawWardPick(true);
 					wardShown = true;
 				}
-				if (a_page == Page::kConfigs && o.name == "VAER Reborn") {
-					ImGuiMCP::SameLine(0.0f, 24.0f);
-					ImGuiMCP::SetNextItemWidth(180.0f);
-					int vae = VaerEffectsPercent();
-					if (ImGuiMCP::SliderInt(T("Enchantment effects"), &vae, 0, 400, "%d%%")) {
-						SetVaerEffectsPercent(vae / 25 * 25);
-						SaveSettings();
-					}
-					MenuStyle::Tip(T("How bright VAER Reborn's enchantment effects are; 100 is VAER's own. A drawn weapon changes when drawn again."));
-				}
-				if (const auto kind = a_page == Page::kConfigs ? StrengthBeside(o.name) : Strength::kNone; kind != Strength::kNone) {
-					DrawStrength(kind, true);
-					strengthShown[static_cast<std::size_t>(kind) - 1] = true;
-				}
-				ImGuiMCP::PopID();
-			}
-			// a kind whose switch is not there (its option not installed) still applies, so its strength keeps a heading of its own; no
-			// switch stands for the ground effects at all, so the heading always stands, their strength under it
-			if (a_page == Page::kConfigs) {
-				GlowHeading("Strength");
-				for (std::size_t i = 0; i < strengthShown.size(); ++i) {
-					if (!strengthShown[i]) {
-						ImGuiMCP::PushID(static_cast<int>(1000 + i));
-						DrawStrength(static_cast<Strength>(i + 1), false);
-						ImGuiMCP::PopID();
-					}
-				}
-				ImGuiMCP::PushID(static_cast<int>(1000 + strengthShown.size()));
-				DrawStrength(Strength::kGround, false);
 				ImGuiMCP::PopID();
 			}
 			// no Wards row to sit beside: the color still applies, so it keeps a heading of its own
@@ -433,8 +447,9 @@ namespace Plugin
 				"One color for the ward's dome, 360 Ward's sphere and flash, the hand art and the hand light. Shows on the next cast."));
 		}
 
-		// a kind's strength on top of Brightness, 25 to 200 % (Settings.cpp); beside its switch, or on a line of its own when there is none
-		void DrawStrength(Strength a_kind, bool a_beside)
+		// a kind's strength on top of Brightness, 25 to 200 % (Settings.cpp); in its switch's Settings popup, or on a line of its own
+		// when there is none
+		void DrawStrength(Strength a_kind, bool a_ofSwitch)
 		{
 			struct Look
 			{
@@ -453,12 +468,9 @@ namespace Plugin
 			if (look == std::end(kLooks)) {
 				return;
 			}
-			if (a_beside) {
-				ImGuiMCP::SameLine(0.0f, 24.0f);
-			}
 			ImGuiMCP::SetNextItemWidth(180.0f);
 			int v = StrengthPercent(a_kind);
-			if (ImGuiMCP::SliderInt(T(a_beside ? "Strength" : look->alone), &v, 25, 200, "%d%%")) {
+			if (ImGuiMCP::SliderInt(T(a_ofSwitch ? "Strength" : look->alone), &v, 25, 200, "%d%%")) {
 				SetStrengthPercent(a_kind, v);
 				SaveSettings();
 			}
@@ -503,9 +515,10 @@ namespace Plugin
 			const auto file = SettingsFile::Whole(from);
 			// the 2.5-name file is never written: only the new one held unread keeps this session's presets from being saved
 			if (file.Unreadable() && from == kPresetsPath && !gPresetsUnread.exchange(true)) {
-				SKSE::log::warn("presets: {} is there but {}: no preset is saved this session and the file is left as it is", from, file.why);
+				SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is", from, file.why,
+					file.Damaged() ? "its presets are read, but " : "");
 			} else if (file.Unreadable() && from != kPresetsPath) {
-				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
+				SKSE::log::warn("presets: {} is there but {}: its presets are {}", from, file.why, file.Damaged() ? "read" : "not read");
 			}
 			std::istringstream in(file.text);
 			std::string        line;
@@ -555,13 +568,10 @@ namespace Plugin
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(kPresetsPath).parent_path(), ec);
 			const std::string tmp = std::string(kPresetsPath) + ".tmp";
-			{
-				std::ofstream out(tmp, std::ios::trunc);
-				out << a_all;
-				if (!out.flush()) {
-					SKSE::log::warn("presets: {} could not be written", kPresetsPath);
-					return;
-				}
+			if (const int cause = SettingsFile::WriteText(tmp, a_all, true); cause != 0) {
+				SKSE::log::warn("presets: {} could not be written ({})", kPresetsPath, SettingsFile::Cause(cause));
+				std::filesystem::remove(tmp, ec);
+				return;
 			}
 			if (std::filesystem::rename(tmp, kPresetsPath, ec); ec) {
 				SKSE::log::warn("presets: {} could not be replaced ({})", kPresetsPath, ec.message());
@@ -703,10 +713,13 @@ namespace Plugin
 					if (p.hands >= 0) {
 						SetHandLightsFor(p.hands);
 					}
-					// Default is the mod as it ships: the five strengths back to 100 % too
+					// Default is the mod as it ships: the five strengths and every switch's own back to 100 % too
 					if (p.hands == 0) {
 						for (const auto kind : { Strength::kExplosions, Strength::kStreams, Strength::kGlows, Strength::kEnchanted, Strength::kGround }) {
 							SetStrengthPercent(kind, 100);
+						}
+						for (std::size_t o = 0; o < Options().size(); ++o) {
+							SetOptionStrengthPercent(o, 100);
 						}
 					}
 					SaveSettings();
@@ -772,29 +785,8 @@ namespace Plugin
 			MenuStyle::Tip(T(
 				"How far the lights carry. 100% is the measured reach; Brightness sets how bright."));
 
-			// Illuminated's same setting (his 646): with both hands lit each hand casts its own shadow; off, one from between them
-			bool eachHand = ShadowFromEachHand();
-			if (ImGuiMCP::Checkbox(T("A shadow from each hand"), &eachHand)) {
-				SetShadowFromEachHand(eachHand);
-				SaveSettings();
-			}
-			MenuStyle::Tip(T("With both hands lit and shadows on, each hand casts its own shadow. Off: one shadow from between the hands."));
-
-			// the five nature switches (Illuminated's same five): each kind of spell lit, or left unlit
-			const auto nature = [](int a_index, const char* a_label) {
-				bool lit = NatureLightsOn(a_index);
-				if (ImGuiMCP::Checkbox(a_label, &lit)) {
-					SetNatureLightsOn(a_index, lit);
-					SaveSettings();
-					RehandSoon();
-				}
-				MenuStyle::Tip(T("Off: these spells give no light; their own art still shows."));
-			};
-			nature(0, T("Frost spells give light"));
-			nature(1, T("Earth and stone spells give light"));
-			nature(2, T("Water spells give light"));
-			nature(3, T("Wind spells give light"));
-			nature(4, T("Plant spells give light"));
+			// no switch stands for the ground effects, so their strength sits here, right under Reach
+			DrawStrength(Strength::kGround, false);
 
 			// Illuminated's "Other Light Mods" heading: CS Light loaded is one warning line, its how-to in the hover text; with Strange
 			// Runes loaded its switch hands the casting hands back to its runes
@@ -834,6 +826,29 @@ namespace Plugin
 				}
 				MenuStyle::Tip(T("On: Burn'em Banners lights its burning banners in place of RELight's fire light, but only banners damaged to a burning stage, not ones set alight by fire."));
 			}
+
+			// the five nature switches under a heading of their own (Illuminated's Spells That Give Light), in its order
+			GlowHeading("Spells That Give Light", Icon::kBulb);
+			const auto nature = [](int a_index, const char* a_label) {
+				bool lit = NatureLightsOn(a_index);
+				if (ImGuiMCP::Checkbox(a_label, &lit)) {
+					SetNatureLightsOn(a_index, lit);
+					SaveSettings();
+					RehandSoon();
+				}
+				MenuStyle::Tip(T("Off: these spells give no light; their own art still shows."));
+			};
+			nature(1, T("Earth and stone spells give light"));
+			nature(0, T("Frost spells give light"));
+			nature(4, T("Plant spells give light"));
+			nature(2, T("Water spells give light"));
+			nature(3, T("Wind spells give light"));
+			bool thrall = ThrallSheathedOn();
+			if (ImGuiMCP::Checkbox(T("Flame Thrall glows when sheathed"), &thrall)) {
+				SetThrallSheathedOn(thrall);
+				SaveSettings();
+			}
+			MenuStyle::Tip(T("On: the Flame Thrall spell keeps its glow in the hand while it is equipped and put away."));
 		}
 
 		void DrawArtPicks()
@@ -938,7 +953,7 @@ namespace Plugin
 			}
 			MenuStyle::Tip(T("The light of enchanted weapons. Off puts only these out: bound weapons, staves and artifacts stay lit."));
 			ImGuiMCP::PushID("enchanted strength");
-			DrawStrength(Strength::kEnchanted, true);
+			SettingsButton([] { DrawStrength(Strength::kEnchanted, true); });
 			ImGuiMCP::PopID();
 			// one row per id across both draws
 			std::unordered_set<std::string> seen;
@@ -956,6 +971,51 @@ namespace Plugin
 			}
 			std::unordered_set<std::string> seen;
 			DrawSwitches(Page::kPraedys, seen);
+		}
+
+		// Illuminated's Shadows page (his 2026-12-07 order: a page of its own named Shadows), right below Praedy's Staves
+		void __stdcall RenderShadows()
+		{
+			const GlowStyle style;
+			DrawUnreadNotice();
+			GlowHeading("Spell Shadows", Icon::kBulb);
+			// Illuminated's same two settings: her hand and staff lights cast a shadow through lights of our own, on every lighting;
+			// the hand shadow style: Dynamic, a shadow from each lit hand, or Anchored, one steady shadow from between them
+			bool herShadows = HandAndStaffShadows();
+			if (ImGuiMCP::Checkbox(T("Hand and staff shadows"), &herShadows)) {
+				SetHandAndStaffShadows(herShadows);
+				SaveSettings();
+			}
+			MenuStyle::Tip(T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
+
+			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
+			const std::vector<const char*> styleTips{ T("A light in each hand: each hand casts its own shadow, and both move with the arms, as two lamps would."),
+				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
+			int                            handStyle = HandShadowsAnchored() ? 1 : 0;
+			ImGuiMCP::BeginDisabled(!herShadows);
+			ImGuiMCP::SetNextItemWidth(220.0f);
+			if (ChoiceCombo(T("Hand shadow style"), handStyle, styles, styleTips)) {
+				SetHandShadowsAnchored(handStyle == 1);
+				SaveSettings();
+			}
+			ImGuiMCP::EndDisabled();
+			MenuStyle::Tip(styleTips[static_cast<std::size_t>(handStyle)]);
+
+			// Illuminated's Spells heading: a tick per kind of spell light, in its order; the one that lights her most casts the shadow
+			GlowHeading("Spells", Icon::kBulb);
+			const auto tick = [](const char* a_label, SpellShadow a_kind) {
+				bool on = SpellShadowOn(a_kind);
+				if (ImGuiMCP::Checkbox(a_label, &on)) {
+					SetSpellShadowOn(a_kind, on);
+					SaveSettings();
+				}
+				MenuStyle::Tip(T("Off: these spells cast no shadow; their light stays."));
+			};
+			tick(T("Enchanted weapons"), SpellShadow::kEnchanted);
+			tick(T("Explosions"), SpellShadow::kExplosions);
+			tick(T("Glows on people"), SpellShadow::kGlows);
+			tick(T("Ground effects"), SpellShadow::kGround);
+			tick(T("Sprays, streams and bolts"), SpellShadow::kStreams);
 		}
 
 #ifdef FADE_DEBUG_PAGE
@@ -1037,6 +1097,7 @@ namespace Plugin
 			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Choose Your Own Color"), LightKit::GuardedDraw<RenderItems>);
 			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Configs"), LightKit::GuardedDraw<RenderConfigs>);
 			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Praedy's Staves"), LightKit::GuardedDraw<RenderPraedys>);
+			SKSEMenuFramework::AddSectionItem(Translation::MenuName("Shadows"), LightKit::GuardedDraw<RenderShadows>);
 		});
 		gTestWindow = SKSEMenuFramework::AddWindow(LightKit::GuardedDraw<DrawTestWindow>, false);
 		SKSE::log::info("settings pages added to SKSE Menu Framework {}", SKSEMenuFramework::GetMenuFrameworkVersion());
