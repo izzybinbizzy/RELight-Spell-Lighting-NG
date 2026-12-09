@@ -130,9 +130,12 @@ namespace Plugin
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
-			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent*, RE::BSTEventSource<RE::TESDeathEvent>*) override
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent* a_event, RE::BSTEventSource<RE::TESDeathEvent>*) override
 			{
 				NoteSweep(SweepWhy::kDeath);
+				if (a_event && a_event->actorDying && a_event->actorDying->GetFormID() == 0x14) {
+					NoteSheathedGlow();  // her death puts the Flame Thrall's glow out: the pass wakes to drop it
+				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 			RE::BSEventNotifyControl ProcessEvent(const SKSE::CameraEvent*, RE::BSTEventSource<SKSE::CameraEvent>*) override

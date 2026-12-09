@@ -48,6 +48,7 @@ namespace Plugin
 			bool                       outByUs{ false };             // culled here because its body went: it comes back if its body does
 			bool                       spray{ false };               // a spray's or bolt's own light: a Choose Your Own Color pick colors it
 			bool                       rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
+			bool                       described{ false };           // its object's tint, strength, option, element and spray are read
 			float                      written{ -1.0f };             // the fade we last wrote
 			float                      baseRadius{ 0.0f };           // the reach RE::Light last gave it
 			float                      wroteRadius{ -1.0f };
@@ -394,6 +395,7 @@ namespace Plugin
 				auto& s = gSeen[m.light];
 				s.fx = m.fx;
 				if (m.hand) {
+					s.described = true;  // a hand light answers to its hand's option, never its object's
 					s.ours = true;
 					s.flickers = false;
 					s.option = m.option;
@@ -471,6 +473,21 @@ namespace Plugin
 				KeepLight(niLight);
 				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(base), .from = base, .tintEpoch = epoch, .strength = StrengthOfBase(base), .option = OptionOf(base), .element = ElementOfBase(base) }).first;
 				it->second.spray = IsSprayProjectileLight(base);
+				it->second.described = true;
+			} else if (!it->second.described) {
+				// a light its hook's task handed over before any walk met it: its object's data now, the bases its dress wrote kept;
+				// a reference with no base yet (its 3D still loading) is read again on the next walk
+				if (const auto* base = BaseOf(niLight)) {
+					auto& s = it->second;
+					s.tint = TintOf(base);
+					s.from = base;
+					s.tintEpoch = epoch;
+					s.strength = StrengthOfBase(base);
+					s.option = OptionOf(base);
+					s.element = ElementOfBase(base);
+					s.spray = IsSprayProjectileLight(base);
+					s.described = true;
+				}
 			} else if (it->second.tintEpoch != epoch && it->second.from) {
 				it->second.tint = TintOf(it->second.from);
 				it->second.tintEpoch = epoch;
