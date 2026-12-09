@@ -230,6 +230,7 @@ namespace
 		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
 		const bool                      off = Plugin::AllLightsOff();
 		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
+		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
 		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 

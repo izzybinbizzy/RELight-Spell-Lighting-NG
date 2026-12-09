@@ -41,8 +41,10 @@ namespace Plugin
 			RE::NiPointer<RE::TESObjectREFR>        ref;
 			const RowRecipe*                        recipe{ nullptr };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			std::optional<RE::NiColor>              tint;            // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
-			std::uint32_t                           tintEpoch{ 0 };  // an art pick changed in the menu: the tint is read again
+			std::optional<RE::NiColor>              tint;                // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
+			std::uint32_t                           tintEpoch{ 0 };      // an art pick changed in the menu: the tint is read again
+			RE::FormID                              staff{ 0 };          // the staff that fired it, read once (FiredStaff): a staff swapped later never recolors it
+			bool                                    staffRead{ false };  // read once its spell or weapon is set, not before
 		};
 		std::unordered_map<const RE::NiAVObject*, Live> gLive;  // main thread
 		std::size_t                                     gLights = 0;
@@ -370,7 +372,7 @@ namespace Plugin
 		// holds none of the scene's row lights a lit row could use
 		bool SpellRowOff(const RE::TESObjectREFR* a_ref)
 		{
-			const auto own = FiredChoice(a_ref);
+			const auto own = FiredChoice(a_ref, FiredStaff(a_ref));
 			// a spray of a nature kind switched off wears no row either
 			return (own && own->red <= 0.0f && own->green <= 0.0f && own->blue <= 0.0f) ||
 			       (a_ref && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(a_ref->GetBaseObject())));
@@ -493,7 +495,11 @@ namespace Plugin
 				                                    rec.color;
 				auto*           fired = live.ref ? live.ref->As<RE::Projectile>() : nullptr;
 				auto*           spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (const auto own = FiredChoice(fired)) {
+				if (!live.staffRead && fired && (spell || fired->GetProjectileRuntimeData().weaponSource)) {
+					live.staffRead = true;
+					live.staff = FiredStaff(fired);
+				}
+				if (const auto own = FiredChoice(fired, live.staff)) {
 					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				color = VanillaLook(color);
@@ -531,7 +537,13 @@ namespace Plugin
 		}
 	}
 
-	std::optional<RE::NiColor> FiredChoice(const RE::TESObjectREFR* a_ref)
+	RE::FormID FiredStaff(const RE::TESObjectREFR* a_ref)
+	{
+		const auto* staff = StaffFired::Of(a_ref ? a_ref->As<RE::Projectile>() : nullptr);
+		return staff ? staff->GetFormID() : 0;
+	}
+
+	std::optional<RE::NiColor> FiredChoice(const RE::TESObjectREFR* a_ref, RE::FormID a_staff)
 	{
 		const auto* proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
 		if (!proj) {
@@ -542,8 +554,7 @@ namespace Plugin
 			return own;
 		}
 		// a staff fires its enchantment: the choice is the staff's own
-		const auto* staff = StaffFired::Of(proj);
-		return staff ? Fade::Items::ChoiceColor(staff->GetFormID()) : std::nullopt;
+		return a_staff ? Fade::Items::ChoiceColor(a_staff) : std::nullopt;
 	}
 
 	void SetRowRecipes(std::unordered_map<RE::FormID, RowRecipe>&& a_recipes)

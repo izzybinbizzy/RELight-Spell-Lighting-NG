@@ -406,8 +406,12 @@ namespace Plugin
 	[[nodiscard]] bool        IsSprayLight(const RE::TESObjectLIGH* a_light);
 	// the light RE::Light (or the game) makes for a projectile a `stream` line names: ours for the sliders
 	[[nodiscard]] bool IsStreamObject(const RE::TESObjectREFR* a_ref);
-	// main thread: Choose Your Own Color for a flying projectile - its spell's choice, else its staff's (black when off, none on Auto)
-	[[nodiscard]] std::optional<RE::NiColor> FiredChoice(const RE::TESObjectREFR* a_ref);
+	// main thread: the staff that fired a projectile, read once when its light or row is first met and kept, so a staff swapped while it
+	// flies never recolors it (0: none)
+	[[nodiscard]] RE::FormID FiredStaff(const RE::TESObjectREFR* a_ref);
+	// main thread: Choose Your Own Color for a flying projectile - its spell's choice, else the choice of a_staff, the staff kept from
+	// FiredStaff (black when off, none on Auto)
+	[[nodiscard]] std::optional<RE::NiColor> FiredChoice(const RE::TESObjectREFR* a_ref, RE::FormID a_staff);
 
 	// ------------------------------------------------------------------ Rows.cpp: a row of small lights along a bolt / spray / cone
 	struct RowRecipe

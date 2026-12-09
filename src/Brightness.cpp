@@ -34,7 +34,9 @@ namespace Plugin
 			const HandFx*              fx{ nullptr };
 			Pulse::Kind                kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
 			std::optional<RE::NiColor> tint;
-			std::optional<RE::NiColor> chosen{};         // a spray's light: its spell's or staff's Choose Your Own Color pick, read each walk
+			std::optional<RE::NiColor> chosen{};    // a spray's light: its spell's or staff's Choose Your Own Color pick, read each walk
+			RE::FormID                 staff{ 0 };  // a spray's light: the staff that fired it, read once (staffRead), never the hand's later staff
+			bool                       staffRead{ false };
 			const RE::TESBoundObject*  from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
 			std::uint32_t              tintEpoch{ 0 };
 			Strength                   strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
@@ -498,7 +500,14 @@ namespace Plugin
 				it->second.tintEpoch = epoch;
 			}
 			if (it->second.spray) {
-				it->second.chosen = FiredChoice(ReferenceOf(niLight));
+				const auto* ref = ReferenceOf(niLight);
+				const auto* proj = ref && !it->second.staffRead ? ref->As<RE::Projectile>() : nullptr;
+				// read once it has been fired: a light met before its spell or staff is set reads again on the next walk
+				if (proj && (proj->GetProjectileRuntimeData().spell || proj->GetProjectileRuntimeData().weaponSource)) {
+					it->second.staffRead = true;
+					it->second.staff = FiredStaff(ref);
+				}
+				it->second.chosen = FiredChoice(ref, it->second.staff);
 			}
 			// a light of ours left on a body the game has taken away goes out with it: the caster's 3D slot wakes this walk when he goes
 			if (OnGoneBody(niLight)) {
