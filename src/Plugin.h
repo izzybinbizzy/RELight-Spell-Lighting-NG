@@ -234,6 +234,7 @@ namespace Plugin
 	// ------------------------------------------------------------------ Settings.cpp: the settings file
 	void                      LoadSettings(bool a_log = true);  // a_log false: the quiet early read before the data (main.cpp)
 	[[nodiscard]] bool        SettingsUnread() noexcept;        // the settings file is there and was not read whole: nothing saved this session
+	[[nodiscard]] bool        SettingsDamaged() noexcept;       // held unread only for a few letters that are not UTF-8: its values are used
 	void                      SaveSettings();
 	[[nodiscard]] int         BrightnessPercent();
 	void                      SetBrightnessPercent(int a_percent);

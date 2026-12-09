@@ -57,6 +57,7 @@
 #include "HandMerge.h"
 #include "RuntimeGuard.h"
 #include "ShieldWardWatch.h"
+#include "StaffFired.h"
 
 namespace
 {
@@ -114,6 +115,7 @@ namespace
 		Plugin::LoadSettings(false);  // the art picks and Dynamic Lighting decide which data files count
 		Plugin::FixDynamicLighting();
 		Plugin::LoadData();
+		StaffFired::Note();      // which staff carries each enchantment: a staff's bolt names no weapon (Rows.cpp FiredChoice)
 		Plugin::LoadSettings();  // again: the option switches need the options the data made
 		Plugin::ReadLighting();  // before the hand lights: off Community Shaders they are drawn plain
 		// the element each model's own magic effects give it (keywords, else resist values): the nature switches ask it first

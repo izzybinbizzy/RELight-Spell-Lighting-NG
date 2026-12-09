@@ -237,6 +237,8 @@ namespace Plugin
 
 		// the file is there and was not read whole (locked, UTF-16, too big, cut short): the defaults this session, never written over
 		std::atomic_bool gUnread{ false };
+		// every such read held only a few letters that are not UTF-8: its values are used
+		std::atomic_bool gDamaged{ false };
 
 		// the file itself: written beside itself and moved over, on the thread that calls it (the main thread - SaveSettings)
 		void WriteSettingsFile()
@@ -285,6 +287,7 @@ namespace Plugin
 	}
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	void LoadSettings(bool a_log)
 	{
@@ -301,7 +304,10 @@ namespace Plugin
 				SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
 					file.Damaged() ? "its values are used" : "the defaults are used");
 			}
-			gUnread = gUnread || from == kPath;
+			if (from == kPath) {
+				const bool before = gUnread.exchange(true);
+				gDamaged = file.Damaged() && (!before || gDamaged);
+			}
 		}
 		std::istringstream       in(file.text);
 		std::string              line;

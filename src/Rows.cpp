@@ -20,6 +20,7 @@
 #include "BeamRow.h"
 #include "Fade.h"
 #include "Plugin.h"
+#include "StaffFired.h"
 
 namespace Plugin
 {
@@ -302,9 +303,9 @@ namespace Plugin
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
-			const auto* weapon = proj ? proj->GetProjectileRuntimeData().weaponSource : nullptr;
+			const auto* staff = StaffFired::Of(proj);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, weapon && weapon->IsStaff() ? weapon->GetFormID() : 0,
+				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, staff ? staff->GetFormID() : 0,
 				a_ref->GetPosition(), a_ref->GetPosition(), -1.0f, NatureIndexOf(a_ref->GetBaseObject()) });
 			return true;
 		}
@@ -541,7 +542,8 @@ namespace Plugin
 			return own;
 		}
 		// a staff fires its enchantment: the choice is the staff's own
-		return data.weaponSource && data.weaponSource->IsStaff() ? Fade::Items::ChoiceColor(data.weaponSource->GetFormID()) : std::nullopt;
+		const auto* staff = StaffFired::Of(proj);
+		return staff ? Fade::Items::ChoiceColor(staff->GetFormID()) : std::nullopt;
 	}
 
 	void SetRowRecipes(std::unordered_map<RE::FormID, RowRecipe>&& a_recipes)

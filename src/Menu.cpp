@@ -506,6 +506,8 @@ namespace Plugin
 
 		// the file is there and was not read whole: a save of this session's presets would write over the player's others
 		std::atomic_bool gPresetsUnread{ false };
+		// every such read held only a few letters that are not UTF-8: its presets are read
+		std::atomic_bool gPresetsDamaged{ false };
 
 		void ReadPresetsLocked()
 		{
@@ -513,10 +515,14 @@ namespace Plugin
 			const auto from = Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath);
 			const auto file = SettingsFile::Whole(from);
 			// the 2.5-name file is never written: only the new one held unread keeps this session's presets from being saved
-			if (file.Unreadable() && from == kPresetsPath && !gPresetsUnread.exchange(true)) {
-				SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is", from, file.why,
-					file.Damaged() ? "its presets are read, but " : "");
-			} else if (file.Unreadable() && from != kPresetsPath) {
+			if (file.Unreadable() && from == kPresetsPath) {
+				const bool before = gPresetsUnread.exchange(true);
+				gPresetsDamaged = file.Damaged() && (!before || gPresetsDamaged);
+				if (!before) {
+					SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is", from,
+						file.why, file.Damaged() ? "its presets are read, but " : "");
+				}
+			} else if (file.Unreadable()) {
 				SKSE::log::warn("presets: {} is there but {}: its presets are {}", from, file.why, file.Damaged() ? "read" : "not read");
 			}
 			std::istringstream in(file.text);
@@ -659,16 +665,24 @@ namespace Plugin
 		// a settings file held unread, one line each: only what is saved to that file stays unsaved this session, the rest saves as usual
 		void DrawUnreadNotice()
 		{
-			if (SettingsUnread()) {
+			if (SettingsDamaged()) {
+				MenuStyle::Warning(T("The settings file has a few letters that are not UTF-8 text (the log names it). Its values are used, but changes to the menu's settings work only for this session and are not saved, and the file is left as it was. Saving the file again as UTF-8 clears this."));
+			} else if (SettingsUnread()) {
 				MenuStyle::Warning(T("The settings file could not be read (the log names it). Changes to the menu's settings work this session but are not saved, and the file is left as it was."));
 			}
-			if (gPresetsUnread) {
+			if (gPresetsDamaged) {
+				MenuStyle::Warning(T("The presets file has a few letters that are not UTF-8 text. Its presets are used, but presets saved or deleted here work only for this session and are not saved, and the file is left as it was."));
+			} else if (gPresetsUnread) {
 				MenuStyle::Warning(T("The presets file could not be read. Presets saved or deleted here work this session but are not saved, and the file is left as it was."));
 			}
-			if (Fade::FadingUnread()) {
+			if (Fade::FadingDamaged()) {
+				MenuStyle::Warning(T("The Fading file has a few letters that are not UTF-8 text. Its values are used, but changes on the Fading and HUD pages work only for this session and are not saved, and the file is left as it was."));
+			} else if (Fade::FadingUnread()) {
 				MenuStyle::Warning(T("The Fading file could not be read. Changes on the Fading and HUD pages work this session but are not saved, and the file is left as it was."));
 			}
-			if (Fade::Items::Unread()) {
+			if (Fade::Items::Damaged()) {
+				MenuStyle::Warning(T("The Choose Your Own Color file has a few letters that are not UTF-8 text. Its colors are used, but colors picked there work only for this session and are not saved, and the file is left as it was."));
+			} else if (Fade::Items::Unread()) {
 				MenuStyle::Warning(T("The Choose Your Own Color file could not be read. Colors picked there work this session but are not saved, and the file is left as it was."));
 			}
 		}
@@ -1045,10 +1059,10 @@ namespace Plugin
 
 		// devbench only, never saved: one page drawn in a window of its own, so a test draws (and the translator reads) its lines
 		// without the framework's own list (Dynamic Wards' menuPage way): 0 Lights, 1 Choose Your Own Color, 2 Configs,
-		// 3 Praedy's Staves, 4 Performance; -1 closed
-		constexpr std::array<std::pair<const char*, void (*)()>, 5> kTestPages{ { { "Lights", RenderLights },
+		// 3 Praedy's Staves, 4 Performance, 5 Shadows; -1 closed
+		constexpr std::array<std::pair<const char*, void (*)()>, 6> kTestPages{ { { "Lights", RenderLights },
 			{ "Choose Your Own Color", RenderItems }, { "Configs", RenderConfigs }, { "Praedy's Staves", RenderPraedys },
-			{ "Performance", RenderPerformance } } };
+			{ "Performance", RenderPerformance }, { "Shadows", RenderShadows } } };
 		std::atomic_int                                             gTestPage{ -1 };
 		SKSEMenuFramework::Model::WindowInterface*                  gTestWindow = nullptr;
 
