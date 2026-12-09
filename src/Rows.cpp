@@ -35,16 +35,38 @@ namespace Plugin
 		std::unordered_map<RE::FormID, RowRecipe> gRecipes;  // projectile base -> its row; written once at data load, read-only after
 		std::atomic<bool>                         gReady{ false };
 
+		// the staff that fired a projectile, read once its spell or weapon is set (FiredStaff) and never again: a staff equipped later
+		// neither recolors its row nor switches it off, and a row parked by a switch keeps it until it hangs again
+		struct Fired
+		{
+			RE::FormID staff{ 0 };
+			bool       read{ false };
+		};
+
+		Fired KeepFired(const RE::TESObjectREFR* a_ref, Fired a_fired)
+		{
+			const auto* proj = a_fired.read || !a_ref ? nullptr : a_ref->As<RE::Projectile>();
+			if (proj && (proj->GetProjectileRuntimeData().spell || proj->GetProjectileRuntimeData().weaponSource)) {
+				a_fired = { FiredStaff(a_ref), true };
+			}
+			return a_fired;
+		}
+
 		struct Live
 		{
 			RE::NiPointer<RE::NiAVObject>           root;
 			RE::NiPointer<RE::TESObjectREFR>        ref;
 			const RowRecipe*                        recipe{ nullptr };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			std::optional<RE::NiColor>              tint;                // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
-			std::uint32_t                           tintEpoch{ 0 };      // an art pick changed in the menu: the tint is read again
-			RE::FormID                              staff{ 0 };          // the staff that fired it, read once (FiredStaff): a staff swapped later never recolors it
-			bool                                    staffRead{ false };  // read once its spell or weapon is set, not before
+			std::optional<RE::NiColor>              tint;            // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
+			std::uint32_t                           tintEpoch{ 0 };  // an art pick changed in the menu: the tint is read again
+			Fired                                   fired;           // the staff that fired it (KeepFired)
+		};
+		// a projectile parked while it flies, with the staff that fired it
+		struct Waiting
+		{
+			RE::NiPointer<RE::TESObjectREFR> ref;
+			Fired                            fired;
 		};
 		std::unordered_map<const RE::NiAVObject*, Live> gLive;  // main thread
 		std::size_t                                     gLights = 0;
@@ -54,7 +76,7 @@ namespace Plugin
 		std::atomic<bool>                               gRowsAwake{ false };  // set under gQueueLock, so a load is never missed as the pass goes to sleep
 		// a projectile whose row a switch took off while it still flies (Performance, All lights off, its option, the light
 		// cap): hung again when the rows come back, or a held stream stays bare until the next cast (main thread)
-		std::vector<RE::NiPointer<RE::TESObjectREFR>> gParked;
+		std::vector<Waiting> gParked;
 
 		// a cone's cloud: its art leaves world-space particles along the path, so its one light hangs in the
 		// node the cone hangs in - which stays when the cone's 3D goes - and is moved there every frame (main thread)
@@ -368,19 +390,20 @@ namespace Plugin
 			}
 		}
 
-		// its spell set to Off in Lights by Item (the choice reads black; a chosen black lights nothing either): no row, so it
-		// holds none of the scene's row lights a lit row could use
-		bool SpellRowOff(const RE::TESObjectREFR* a_ref)
+		// its spell, or the staff that fired it (a_staff, kept by the projectile), set to Off in Lights by Item (the choice reads
+		// black; a chosen black lights nothing either): no row, so it holds none of the scene's row lights a lit row could use
+		bool SpellRowOff(const RE::TESObjectREFR* a_ref, RE::FormID a_staff)
 		{
-			const auto own = FiredChoice(a_ref, FiredStaff(a_ref));
+			const auto own = FiredChoice(a_ref, a_staff);
 			// a spray of a nature kind switched off wears no row either
 			return (own && own->red <= 0.0f && own->green <= 0.0f && own->blue <= 0.0f) ||
 			       (a_ref && AnyNatureOff() && !NatureLightsOn(NatureIndexOf(a_ref->GetBaseObject())));
 		}
 
-		// true once the projectile wears its row
-		bool Hang(RE::TESObjectREFR* a_ref, RE::ShadowSceneNode* a_scene)
+		// true once the projectile wears its row; a_fired: the staff that fired it, read here if not yet, kept by the caller
+		bool Hang(RE::TESObjectREFR* a_ref, RE::ShadowSceneNode* a_scene, Fired& a_fired)
 		{
+			a_fired = KeepFired(a_ref, a_fired);
 			auto*      root = a_ref ? a_ref->Get3D() : nullptr;
 			auto*      node = root ? root->AsNode() : nullptr;
 			auto*      base = a_ref ? a_ref->GetBaseObject() : nullptr;
@@ -392,7 +415,7 @@ namespace Plugin
 			if (!node || !node->parent || !proj || recipe == gRecipes.end() || gLights >= kMostRowLights) {
 				return false;
 			}
-			if ((recipe->second.option != kNone && !OptionLit(recipe->second.option)) || SpellRowOff(a_ref)) {
+			if ((recipe->second.option != kNone && !OptionLit(recipe->second.option)) || SpellRowOff(a_ref, a_fired.staff)) {
 				return false;
 			}
 			const bool isl = InverseSquare();
@@ -400,7 +423,7 @@ namespace Plugin
 			const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), recipe->second.reach, kRowHeight);
 			const auto n = (std::min)(want.size(), kMostRowLights - gLights);
 			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {}, TintOf(base),
-				TintEpoch() };
+				TintEpoch(), a_fired };
 			for (std::size_t i = 0; i < n; ++i) {
 				auto* light = LightKit::CloneLight();
 				if (!light) {
@@ -495,11 +518,8 @@ namespace Plugin
 				                                    rec.color;
 				auto*           fired = live.ref ? live.ref->As<RE::Projectile>() : nullptr;
 				auto*           spell = fired ? fired->GetProjectileRuntimeData().spell : nullptr;
-				if (!live.staffRead && fired && (spell || fired->GetProjectileRuntimeData().weaponSource)) {
-					live.staffRead = true;
-					live.staff = FiredStaff(fired);
-				}
-				if (const auto own = FiredChoice(fired, live.staff)) {
+				live.fired = KeepFired(fired, live.fired);
+				if (const auto own = FiredChoice(fired, live.fired.staff)) {
 					color = *own;  // the spell's or staff's chosen color reaches its row too
 				}
 				color = VanillaLook(color);
@@ -624,29 +644,35 @@ namespace Plugin
 		const bool on = RowsOn();
 		// gone (its 3D out of the world or rebuilt), switched off, or every row off: taken off the scene now
 		ForgetIf(scene, [](const Live& a_live) {
-			const bool gone = !a_live.root->parent || !a_live.ref || a_live.ref->Get3D() != a_live.root.get();
-			const bool off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
-			                 SpellRowOff(a_live.ref.get());
+			const bool  gone = !a_live.root->parent || !a_live.ref || a_live.ref->Get3D() != a_live.root.get();
+			const Fired fired = gone ? a_live.fired : KeepFired(a_live.ref.get(), a_live.fired);
+			const bool  off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
+			                  SpellRowOff(a_live.ref.get(), fired.staff);
 			if (off && !gone) {
-				gParked.push_back(a_live.ref);
+				gParked.push_back({ a_live.ref, fired });
 			}
 			return off;
 		});
 		if (!on || !scene) {
-			gParked.insert(gParked.end(), queued.begin(), queued.end());  // kept: tried again once rows are on and the scene is there
+			for (const auto& ref : queued) {
+				gParked.push_back({ ref, KeepFired(ref.get(), {}) });  // kept: tried again once rows are on and the scene is there
+			}
 		} else {
 			// kept while its option or the light cap still holds it back, so it is tried again
-			std::erase_if(gParked, [scene](const auto& a_ref) { return RowsOn() && Hang(a_ref.get(), scene); });
+			for (auto it = gParked.begin(); it != gParked.end();) {  // a hung one leaves; one still held back keeps the staff Hang read
+				it = RowsOn() && Hang(it->ref.get(), scene, it->fired) ? gParked.erase(it) : std::next(it);
+			}
 			for (const auto& ref : queued) {
-				if (!RowsOn() || !Hang(ref.get(), scene)) {
-					gParked.push_back(ref);
+				Fired fired = KeepFired(ref.get(), {});
+				if (!RowsOn() || !Hang(ref.get(), scene, fired)) {
+					gParked.push_back({ ref, fired });
 				}
 			}
 		}
 		queued.clear();  // its references let go now: the pass may sleep before the next frame comes round
 		// only what still flies stays parked: a long stretch on Performance would otherwise keep every spray projectile
-		std::erase_if(gParked, [](const auto& a_ref) {
-			const auto* root = a_ref ? a_ref->Get3D() : nullptr;
+		std::erase_if(gParked, [](const Waiting& a_w) {
+			const auto* root = a_w.ref ? a_w.ref->Get3D() : nullptr;
 			return !root || !root->parent;
 		});
 		if (!gClouds.empty()) {
