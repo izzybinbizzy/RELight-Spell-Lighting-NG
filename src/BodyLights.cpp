@@ -416,8 +416,13 @@ namespace Plugin
 			const Stream*        body = nullptr;
 			if (model && !model->finished && model->artObject && !gHandOrWeaponArt.contains(model->artObject)) {
 				body = BodyOf(model->artObject);
-				if (body && !model->artObject3D) {
+				// no 3D yet, or nothing of it drawn (a master spell's equip art while her hands are down): looked at again
+				if (body && (!model->artObject3D || !LightKit::ArtSeen(model->artObject3D.get()))) {
 					waiting = true;
+					// a lit art that stops drawing (a burst emitter between bursts, her hands put away) is watched until it draws again
+					if (std::ranges::any_of(gLive, [art](const Live& a_live) { return a_live.art == art; })) {
+						gWaitUpdates = kWaitUpdates;
+					}
 					return;
 				}
 			} else if (shader && !shader->finished) {
@@ -479,7 +484,7 @@ namespace Plugin
 			gBodyLooks.fetch_sub(1, std::memory_order_relaxed);
 			gLookNow.store(true, std::memory_order_relaxed);
 		}
-		if (look && waiting && gWaitUpdates > 0) {
+		if (waiting && gWaitUpdates > 0) {
 			--gWaitUpdates;
 			gLookNow.store(true, std::memory_order_relaxed);
 		}

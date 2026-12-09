@@ -35,8 +35,9 @@ namespace Plugin
 			std::string                     key;
 			float                           fade{ 0.0f };
 			float                           reach{ 0.0f };
-			RE::NiColor                     color{};    // the row's color it was made in: a new one makes it again
-			int                             rest{ 0 };  // frames before the next try after the scene refused its light
+			RE::NiColor                     color{};       // the row's color it was made in: a new one makes it again
+			float                           size{ 0.0f };  // the row's size it was made in: a new one makes it again
+			int                             rest{ 0 };     // frames before the next try after the scene refused its light
 		};
 		std::array<Held, 2> gHeld{};                 // the right hand, the left; main thread only
 		int                 gLooks{ kSettleLooks };  // the looks left; main thread only
@@ -100,6 +101,9 @@ namespace Plugin
 			{
 				func(a_this, a_draw);
 				NoteSheathedGlow();
+				if (a_draw) {
+					NoteArtStarted();  // her body art culled while her hands were down is drawn again (BodyLights.cpp)
+				}
 			}
 			static inline REL::Relocation<decltype(thunk)> func;
 			static void                                    Install()
@@ -146,7 +150,7 @@ namespace Plugin
 			auto&      held = gHeld[left ? 1 : 0];
 			const auto look = on && !(left && oneInFirst) ? ThrallLook(her, left) : std::nullopt;
 			auto*      node = look ? HandNode(third, left, firstPerson) : nullptr;
-			if (held.light && (!node || held.node.get() != node || held.key != look->key || held.color != look->color || held.light->parent != node)) {
+			if (held.light && (!node || held.node.get() != node || held.key != look->key || held.color != look->color || held.size != look->size || held.light->parent != node)) {
 				Drop(held, scene);
 			}
 			if (!node) {
@@ -183,6 +187,7 @@ namespace Plugin
 			held.fade = fade;
 			held.reach = reach;
 			held.color = look->color;
+			held.size = look->size;
 		}
 		// settled hands with every light hung rest the pass until the next note
 		gLooks = settled && !waiting ? 0 : gLooks - 1;

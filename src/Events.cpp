@@ -53,6 +53,9 @@ namespace Plugin
 					const auto type = a_event && a_event->actor ? a_event->type.get() : T::kWeaponSwing;
 					if (a_event && a_event->actor && a_event->actor->GetFormID() == 0x14) {
 						NoteSheathedGlow();  // her draws and sheathes on VR, where her slot 0xA6 is not hooked (SheathedGlow.cpp)
+						if (REL::Module::IsVR()) {
+							NoteArtStarted();  // and her body art culled while her hands were down (BodyLights.cpp)
+						}
 					}
 					if (type == T::kBeginSheathe || type == T::kEndSheathe) {
 						NoteSweep(SweepWhy::kDraw);
@@ -64,6 +67,7 @@ namespace Plugin
 					}
 					NoteSweep(SweepWhy::kDraw);
 					NoteOptionsLook();
+					NoteArtStarted();  // body art the game culled while sheathed is drawn again, with no start of its own
 					NoteDrawing(a_event->actor->GetFormID());
 					if (a_event->actor->IsPlayerRef()) {
 						WatchWeaponLights();
@@ -85,6 +89,7 @@ namespace Plugin
 					NoteSweep(SweepWhy::kDraw);
 					if (a_draw) {
 						NoteDrawing(a_this->GetFormID());
+						NoteArtStarted();  // body art the game culled while the hands were down is drawn again, with no start of its own
 					}
 				});
 			}

@@ -122,7 +122,9 @@ namespace Plugin
 			const auto* file = dh ? dh->LookupModByName(plugin) : nullptr;
 			// the plugin's own part of the id only: CommonLib adds the number to the plugin's index unmasked, so a load-order prefix
 			// copied from xEdit would name another record (FormText::LocalID, as the fading module's readers do)
-			return file ? dh->LookupFormID(FormText::LocalID(local, file->IsLight()), plugin) : 0;
+			// a number the plugin holds no record for resolves to 0, never to an id no form answers
+			const auto id = file ? dh->LookupFormID(FormText::LocalID(local, file->IsLight()), plugin) : 0;
+			return id && RE::TESForm::LookupByID(id) ? id : 0;
 		}
 
 		template <class Map, class Value>
