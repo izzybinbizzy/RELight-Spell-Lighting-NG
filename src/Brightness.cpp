@@ -285,13 +285,18 @@ namespace Plugin
 			if (a_s.ours ? rebase || a_s.baseCutoff < 0.0f : current != a_s.wroteCutoff) {
 				a_s.baseCutoff = current;
 			}
+			// a base of exactly 1 leaves the cutoff to the shader: it is scaled from the cutoff the shader draws it at, and given back
+			// as 1 at rest; a cutoff worked out stays under 1, which the shader would read as "none of its own"
 			float cutoff = a_s.baseCutoff;
 			if ((a_scale != 1.0f || a_reach != 1.0f) && a_s.baseCutoff > 0.0f && a_scale > 0.0f && fade > 0.0f) {
-				const float factor = LightKit::ReachCutoffFactor(a_scale, a_reach, fade / a_scale, a_s.baseCutoff, data.radius.z);
-				cutoff = std::clamp(a_s.baseCutoff * factor, Isl::kLowestCutoff, Isl::kHighestCutoff);
+				const float made = Isl::DrawnCutoff(a_s.baseCutoff);
+				const float factor = LightKit::ReachCutoffFactor(a_scale, a_reach, fade / a_scale, made, data.radius.z);
+				if (a_s.baseCutoff != Isl::kUnsetCutoff || factor != 1.0f) {
+					cutoff = std::clamp(made * factor, Isl::kLowestCutoff, Isl::kHighestCutoff);
+				}
 			}
 			if (cutoff != current) {
-				Isl::SetCutoff(a_light, cutoff);
+				Isl::SetCutoff(a_light, cutoff, Isl::kLowestCutoff, cutoff == a_s.baseCutoff ? (std::max)(cutoff, Isl::kHighestCutoff) : Isl::kHighestCutoff);
 			}
 			a_s.wroteCutoff = Isl::Cutoff(a_light);
 			return again;

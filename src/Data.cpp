@@ -90,9 +90,14 @@ namespace Plugin
 		std::mutex                                                                   gCacheLock;
 		std::unordered_map<RE::FormID, std::size_t>                                  gOwnerCache;
 		std::unordered_map<RE::FormID, const Stream*>                                gStreamCache;
-		std::unordered_map<RE::FormID, std::pair<std::uint32_t, const RE::NiColor*>> gTintCache;     // with the art-pick epoch it was read in
-		std::unordered_map<RE::FormID, const Stream*>                                gHeldCache[2];  // [first person]: asked every frame per drawn weapon
-		std::unordered_map<RE::FormID, const Stream*>                                gBodyCache;     // art object -> its body light: asked every frame per art
+		std::unordered_map<RE::FormID, std::pair<std::uint32_t, const RE::NiColor*>> gTintCache;  // with the art-pick epoch it was read in
+		struct HeldAnswer
+		{
+			std::uintptr_t models{ 0 };  // the item's model paths it was answered for (ModelsOf)
+			const Stream*  stream{ nullptr };
+		};
+		std::unordered_map<RE::FormID, HeldAnswer>    gHeldCache[2];  // [first person]: asked every frame per drawn weapon
+		std::unordered_map<RE::FormID, const Stream*> gBodyCache;     // art object -> its body light: asked every frame per art
 
 		// a bad data line never gives a negative or over-bright light
 		[[nodiscard]] RE::NiColor ColorOf(float a_r, float a_g, float a_b)
@@ -216,14 +221,24 @@ namespace Plugin
 			opt.menu = file.option.menu;
 			opt.switchable = file.option.switchable;
 			opt.weapons = file.sawDownload ? file.option.weapons : opt.download == "Weapons";  // no `download` line: the heading was the download
+			// a form key whose record is not loaded (its plugin missing, or a wrong id) is left out; the file names how many, once
+			std::size_t unresolved = 0;
+			std::string firstUnresolved;
+			const auto  resolve = [&](std::string_view a_key) {
+				const auto id = ResolveBase(a_key);
+				if (!id && ++unresolved == 1) {
+					firstUnresolved = a_key;
+				}
+				return id;
+			};
 			std::vector<RE::FormID> bases, sprays;
 			for (const auto& b : file.bases) {
-				if (const auto id = ResolveBase(b)) {
+				if (const auto id = resolve(b)) {
 					bases.push_back(id);
 				}
 			}
 			for (const auto& s : file.sprays) {
-				if (const auto id = ResolveBase(s)) {
+				if (const auto id = resolve(s)) {
 					sprays.push_back(id);
 				}
 			}
@@ -284,12 +299,12 @@ namespace Plugin
 				gSprayLights.insert(id);
 			}
 			for (const auto& b : file.beams) {
-				if (const auto id = ResolveBase(b)) {
+				if (const auto id = resolve(b)) {
 					gBeamLights.insert(id);
 				}
 			}
 			for (const auto& [form, c] : file.recordColors) {
-				if (const auto id = ResolveBase(form)) {
+				if (const auto id = resolve(form)) {
 					const RecordTint tint{ RE::Color(static_cast<std::uint8_t>(c[0]), static_cast<std::uint8_t>(c[1]), static_cast<std::uint8_t>(c[2]), 0), opt.order };
 					KeepHighest(gRecordColors, id, tint, opt.order);
 				}
@@ -300,7 +315,7 @@ namespace Plugin
 				const auto key = s.key;
 				if (key.find('~') == std::string::npos) {
 					KeepHighest(gHeld, key, std::move(s), opt.order);
-				} else if (const auto id = ResolveBase(key)) {
+				} else if (const auto id = resolve(key)) {
 					KeepHighest(gHeldBase, id, std::move(s), opt.order);
 				}
 			}
@@ -310,7 +325,7 @@ namespace Plugin
 				const auto key = s.key;
 				if (key.find('~') == std::string::npos) {
 					KeepHighest(gBody, key, std::move(s), opt.order);
-				} else if (const auto id = ResolveBase(key)) {
+				} else if (const auto id = resolve(key)) {
 					KeepHighest(gBodyBase, id, std::move(s), opt.order);
 				}
 			}
@@ -323,6 +338,10 @@ namespace Plugin
 			}
 			for (const auto& fx : file.fx) {
 				KeepHighest(gHandFx, fx.key, HandFx{ fx.flicker, fx.perSecond, fx.intensity, opt.order }, opt.order);
+			}
+			if (unresolved) {
+				SKSE::log::info("{}: {} form key(s) name no loaded record and were left out (the first: {})", Fade::PathText(a_path.filename()),
+					unresolved, firstUnresolved);
 			}
 			AddTints(file, opt.order, group, choice);
 			AddHands(file, opt.order, idx, group, choice);
@@ -838,12 +857,52 @@ namespace Plugin
 	// a Radiant Bow pick changed in its own menu moves it on too (RadiantBowColors.cpp)
 	std::uint32_t TintEpoch() { return gTintEpoch.load(std::memory_order_acquire) + RadiantBowGeneration(); }
 
+	namespace
+	{
+		// every model path the held answer reads, as one word: a pooled path is one address per text, so a mod's script re-modelling
+		// the item while the game runs (SetModelPath) gives another word, and the cached answer is worked out again
+		[[nodiscard]] std::uintptr_t ModelsOf(const RE::TESBoundObject* a_item, bool a_firstPerson)
+		{
+			std::uintptr_t words = 0;
+			const auto     add = [&](const RE::TESModel* a_model) {
+				words = words * 31 + reinterpret_cast<std::uintptr_t>(a_model ? a_model->GetModel() : nullptr);
+			};
+			if (const auto* armor = a_item->As<RE::TESObjectARMO>()) {
+				add(&armor->worldModels[RE::SEXES::kMale]);
+				for (const auto* addon : armor->armorAddons) {
+					if (addon) {
+						for (const auto& model : addon->bipedModels) {
+							add(&model);
+						}
+					}
+				}
+				return words;
+			}
+			add(a_item->As<RE::TESModel>());
+			const auto* weapon = a_firstPerson ? a_item->As<RE::TESObjectWEAP>() : nullptr;
+			const auto* first = weapon ? weapon->firstPersonModelObject : nullptr;
+			add(first ? first->As<RE::TESModel>() : nullptr);
+			return words;
+		}
+	}
+
 	const Stream* HeldOf(const RE::TESBoundObject* a_item, bool a_firstPerson)
 	{
 		if (!a_item || (gHeld.empty() && gHeldBase.empty())) {
 			return nullptr;
 		}
-		return Cached(gHeldCache[a_firstPerson ? 1 : 0], a_item, [&]() -> const Stream* {
+		// a form made while the game runs (FF) is never cached, as Cached
+		const auto id = a_item->GetFormID();
+		const bool keep = (id >> 24) != 0xFF;
+		const auto models = ModelsOf(a_item, a_firstPerson);
+		auto&      cache = gHeldCache[a_firstPerson ? 1 : 0];
+		if (keep) {
+			std::lock_guard l{ gCacheLock };
+			if (const auto it = cache.find(id); it != cache.end() && it->second.models == models) {
+				return it->second.stream;
+			}
+		}
+		const Stream* stream = [&]() -> const Stream* {
 			const auto pathOf = [](const RE::TESModel* a_model) -> const char* {
 				const char* path = a_model ? a_model->GetModel() : nullptr;
 				return path && *path ? path : nullptr;
@@ -891,7 +950,12 @@ namespace Plugin
 			const auto*   weapon = a_item->As<RE::TESObjectWEAP>();
 			const Stream* first = a_firstPerson && weapon ? find(modelOf(weapon->firstPersonModelObject)) : nullptr;
 			return first ? first : find(own);
-		});
+		}();
+		if (keep) {
+			std::lock_guard l{ gCacheLock };
+			cache.insert_or_assign(id, HeldAnswer{ models, stream });
+		}
+		return stream;
 	}
 
 	const Stream* BodyOf(const RE::BGSArtObject* a_art)

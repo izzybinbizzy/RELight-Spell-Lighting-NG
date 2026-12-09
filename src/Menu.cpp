@@ -57,8 +57,7 @@ namespace Plugin
 				tasks->AddTask([]() {
 					LightKit::Guarded("menu preset", []() {
 						ApplyWards("a preset");
-						RefindHandLights();
-						ApplyHandLights(true);
+						RefindHandLights();  // ends in ApplyHandLights
 					});
 				});
 			}

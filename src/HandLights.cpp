@@ -332,9 +332,9 @@ namespace Plugin
 			none = gCopies.empty();
 		}
 		if (none) {
-			// no hand light to find again, but a save holds Strange Runes' global as it was: the switch still wins (outside gLock,
-			// as ApplyHandLights calls it)
-			StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
+			// no hand light to find again, but a save holds Strange Runes' global as it was and a preset may move the other
+			// switches ApplyHandLights answers to: they still win
+			ApplyHandLights(false);
 			return;
 		}
 		{
