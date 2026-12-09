@@ -11,7 +11,7 @@
 // is on, or "Hand lights for" leaves
 // its actor out. Any art a spell plays as its casting art (the hand lights; a master spell's casting body art too) and a
 // weapon's enchantment art (held lights, Truman's enchantments) never get one. Body art that outlived its spell once kept a
-// light on for a day (Illuminated's CLAUDE.md, the lighting data's rules): this light lives exactly as long as the art does.
+// light on for a day: this light lives exactly as long as the art does.
 // Frozen Electrocuted Combustion's lit shaders on a body (a `body` line naming the shader's form) the same way; a frozen body
 // stays frozen and a burned one keeps smouldering, so on the "Frozen bodies" / "Burning bodies" fade-out picks their light
 // goes out a few seconds in (FecBodyFade).
@@ -291,7 +291,7 @@ namespace Plugin
 					gLive.erase(farthest);
 					gCapWaiting = true;  // the one it lost to may move away
 				}
-				const float       fade = body->fade * a_scale * t.fec;
+				const float       fade = body->fade * a_scale * t.fec * OptionStrengthOf(body->option);  // its switch's own strength too
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
 				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download
@@ -348,7 +348,7 @@ namespace Plugin
 		void RetuneLit(float a_scale, float a_reachScale)
 		{
 			for (auto& v : gLive) {
-				const float fade = v.body->fade * a_scale * v.fec;
+				const float fade = v.body->fade * a_scale * v.fec * OptionStrengthOf(v.body->option);
 				const float reach = v.body->radius * a_reachScale;
 				if (fade != v.written || reach != v.wroteReach) {
 					RetuneOwnLight(v.light.get(), *v.body, fade, reach, reach != v.wroteReach);
@@ -416,8 +416,13 @@ namespace Plugin
 			const Stream*        body = nullptr;
 			if (model && !model->finished && model->artObject && !gHandOrWeaponArt.contains(model->artObject)) {
 				body = BodyOf(model->artObject);
-				if (body && !model->artObject3D) {
+				// no 3D yet, or nothing of it drawn (a master spell's equip art while her hands are down): looked at again
+				if (body && (!model->artObject3D || !LightKit::ArtSeen(model->artObject3D.get()))) {
 					waiting = true;
+					// a lit art that stops drawing (a burst emitter between bursts, her hands put away) is watched until it draws again
+					if (std::ranges::any_of(gLive, [art](const Live& a_live) { return a_live.art == art; })) {
+						gWaitUpdates = kWaitUpdates;
+					}
 					return;
 				}
 			} else if (shader && !shader->finished) {
@@ -463,27 +468,23 @@ namespace Plugin
 			todo.push_back({ art, body, RE::NiPointer<RE::NiNode>(node), actor == player, actor->GetFormID(), distSq, fec });
 		};
 		if (!hidden && (look || !gLive.empty())) {
-			// the game's lock only with something to read: its effect threads wait on it. Every art leaving the game's list passes its
-			// Detach hook (Hooks.cpp ArtDetach, both kinds), which asks for a look: with none asked under the lock, each lit address is
-			// still in the list, so alive and never torn down. One asked since this pass began walks the list now (the lock lets the
-			// thread that holds it take it again)
+			// the game's lock only with something to read: its effect threads wait on it. Only what the game's own list hands over is
+			// read: a lit address may name an effect the game already freed, so between looks it is only compared (Illuminated's
+			// ArtLights.cpp TickArtLights). The lock lets the thread that holds it take it again
 			RE::BSSpinLockGuard locker(lists->magicEffectsLock);
-			if (look || gLookNow.load(std::memory_order_relaxed) || gArtStarted.load(std::memory_order_relaxed)) {
-				lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+			const bool          all = look || gLookNow.load(std::memory_order_relaxed) || gArtStarted.load(std::memory_order_relaxed);
+			lists->ForEachMagicTempEffect([&](RE::BSTempEffect* a_effect) {
+				if (all || std::ranges::any_of(gLive, [a_effect](const Live& v) { return static_cast<const RE::BSTempEffect*>(v.art) == a_effect; })) {
 					consider(a_effect);
-					return RE::BSContainer::ForEachResult::kContinue;
-				});
-			} else {
-				for (const auto& v : gLive) {
-					consider(const_cast<RE::ReferenceEffect*>(v.art));
 				}
-			}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
 		}
 		if (look && noBody && gBodyLooks.load(std::memory_order_relaxed) > 0) {
 			gBodyLooks.fetch_sub(1, std::memory_order_relaxed);
 			gLookNow.store(true, std::memory_order_relaxed);
 		}
-		if (look && waiting && gWaitUpdates > 0) {
+		if (waiting && gWaitUpdates > 0) {
 			--gWaitUpdates;
 			gLookNow.store(true, std::memory_order_relaxed);
 		}

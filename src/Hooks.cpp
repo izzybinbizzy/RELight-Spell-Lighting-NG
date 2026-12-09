@@ -25,6 +25,7 @@
 #	define NOMINMAX  // the build defines it too (xmake.lua)
 #endif
 #include "Fade.h"
+#include "GroundConfig.h"
 #include "NoteRing.h"
 #include "Plugin.h"
 #include "HandMerge.h"
@@ -35,8 +36,6 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
-#include <fstream>
-#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -44,8 +43,6 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
-
-#include <nlohmann/json.hpp>
 
 namespace
 {
@@ -119,7 +116,7 @@ namespace
 		// projectile our data names (RE::Light lights it; Streams.cpp) are ours for the sliders
 		if (a_ours) {
 			Plugin::RememberLight(a_light.get(), a_handKey.empty() ? nullptr : Plugin::HandFxOf(a_handKey), a_kind, !a_handKey.empty(),
-				a_dressed);
+				a_dressed, a_handKey.empty() ? Plugin::kNone : Plugin::HandOptionOf(a_handKey));
 		}
 	}
 
@@ -201,242 +198,40 @@ namespace
 		}
 	}
 
-	// Her hand lights that cast a shadow (the Bottled shadow download): every hand light of hers; with both hands lit they sit
-	// at one point between them, so she throws one shadow, not two crossed ones. Filled on any thread, pruned on the main thread;
-	// Keep.cpp holds each light, ForgetSpellLights drops it here first
-	std::mutex                       gHerShadowLock;
-	std::atomic<bool>                gHerShadowsAny{ false };  // set when one joins; the pass clears it when none is left
-	std::unordered_set<RE::NiLight*> gHerShadows;
-	std::unordered_set<RE::NiLight*> gShadowsBetween;  // the casters moved between her hands or out of her torso; main thread only
-
-	// a hand light that shows; faded to nothing (the off choice) or put out by a switch, its hand counts as unlit
-	[[nodiscard]] bool Shows(RE::NiLight* a_light) { return a_light->GetLightRuntimeData().fade > 0.0f && !Plugin::WantedDark(a_light); }
-
-	[[nodiscard]] bool HasHandLight(const RE::NiAVObject* a_magic)
+	// a light of ours at her hand or staff besides her casting lights: the ground twin and the held lights (Held.cpp)
+	[[nodiscard]] bool HerOwnLight(RE::NiPointLight* a_light)
 	{
-		return std::ranges::any_of(gMagicLights, [a_magic](RE::NiLight* a_light) {
-			if (!Shows(a_light)) {
-				return false;
-			}
-			for (const RE::NiAVObject* up = a_light->parent; up; up = up->parent) {
-				if (up == a_magic) {
-					return true;
-				}
-			}
+		const char* name = a_light->name.c_str();
+		if (!name) {
 			return false;
-		});
-	}
-
-	// the hand magic node a light hangs under, or null under a Billboard (it turns with the view: OutOfThePalm left it in place)
-	[[nodiscard]] RE::NiAVObject* MagicNodeOf(const RE::NiLight* a_light)
-	{
-		for (RE::NiAVObject* up = a_light->parent; up; up = up->parent) {
-			const std::string_view name(up->name.c_str());
-			if (name.contains("Billboard")) {
-				return nullptr;
-			}
-			if (name.contains("L MagicNode") || name.contains("R MagicNode")) {
-				return up;
-			}
 		}
-		return nullptr;
+		const std::string_view n{ name };
+		return n == Plugin::Ground::kLightName || n == "RSAHeld";
 	}
 
-	void MoveTo(RE::NiLight* a_light, const RE::NiPoint3& a_point)
+	// a spell light for the spell carrier (HandMerge.h): its kind by the reference it hangs under. Ours are RE::Light's lights ("RL"),
+	// the lights this plugin names ("RSA..." rows, held and body lights) and the ground twin; one of ours under no reference lies on the ground
+	[[nodiscard]] std::uint32_t SpellKindOf(RE::NiPointLight* a_light)
 	{
-		a_light->local.translate = a_light->parent->world.Invert() * a_point;
-		a_light->world.translate = a_point;
-	}
-
-	// this frame's lights put at one point between her hands, one list per skeleton and pass (the shadow download's casters in
-	// her third / first-person skeleton, then Promote's hand lights in each view); main thread only, filled by the two passes below
-	// and merged once the fading module has written the frame's fades (MergeHerHands)
-	std::array<std::vector<RE::NiPointLight*>, HandMerge::kGroups> gMergeGroups;
-
-	void JoinMerge(std::size_t a_group, RE::NiLight* a_light)
-	{
-		auto* light = netimmerse_cast<RE::NiPointLight*>(a_light);
-		// a light held hidden (a switch, the budget, a far caster) draws nothing and stays out of the merge
-		if (light && !light->GetAppCulled()) {
-			gMergeGroups[a_group].push_back(light);
+		const char*            name = a_light->name.c_str();
+		const std::string_view n{ name ? name : "" };
+		const bool             ours = Plugin::IsReLightLight(a_light) || n.starts_with("RSA") || n == Plugin::Ground::kLightName;
+		auto*                  owner = Plugin::ReferenceOf(a_light);
+		if (!owner) {
+			return ours ? HandMerge::kGround : 0;
 		}
+		return HandMerge::KindByOwner(a_light, owner, ours);
 	}
 
-	void ClearMergeGroups()
-	{
-		for (auto& group : gMergeGroups) {
-			group.clear();
-		}
-	}
-
-	// the lights at one point cast one shadow: one of them carries all their light, the rest are dark this frame (HandMerge.h)
-	void MergeHerHands()
-	{
-		for (std::size_t group = 0; group < gMergeGroups.size(); ++group) {
-			HandMerge::Merge(group, gMergeGroups[group]);
-			gMergeGroups[group].clear();
-		}
-	}
-
-	// main thread, each frame: with both her hands lit and "A shadow from each hand" off, their shadow casters sit at one point
-	// between them, so she throws one shadow; otherwise each casts from out of its own palm (OutOfThePalm's place)
+	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
+	// own: Dynamic, one per lit hand, or Anchored, one steady shadow from between them (HandMerge.h)
 	void PlaceHerShadow()
 	{
-		if (!gHerShadowsAny.load(std::memory_order_relaxed)) {
-			return;
-		}
-		static std::vector<RE::NiLight*> lights;
-		lights.clear();
-		{
-			std::lock_guard lock(gHerShadowLock);
-			std::erase_if(gHerShadows, [](const RE::NiLight* a_l) { return !a_l->parent; });
-			lights.assign(gHerShadows.begin(), gHerShadows.end());
-			std::erase_if(gShadowsBetween, [](RE::NiLight* a_l) { return !gHerShadows.contains(a_l); });
-			gHerShadowsAny.store(!gHerShadows.empty(), std::memory_order_relaxed);
-		}
-		if (lights.empty() || !Plugin::InverseSquare() || REL::Module::IsVR()) {
-			return;
-		}
-		const LightKit::Cost::Pass pass{ 10, "her shadow, promoted hands" };
-		// her two hands are paired per skeleton, found by walking up from the hand to one of her two 3D roots: a first-person hand
-		// never pairs with a third-person one, and the other hand is searched in her own skeleton, never the scene (an NPC's node)
-		const auto under = [](const RE::NiAVObject* a_node, const RE::NiAVObject* a_root) {
-			for (; a_node && a_root; a_node = a_node->parent) {
-				if (a_node == a_root) {
-					return true;
-				}
-			}
-			return false;
-		};
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		auto* body = player ? player->Get3D(false) : nullptr;
-		auto* firstBody = player ? player->Get3D(true) : nullptr;
-		for (auto* light : lights) {
-			auto* node = MagicNodeOf(light);
-			if (!node) {
-				continue;
-			}
-			auto*       skeleton = under(node, body) ? body : under(node, firstBody) ? firstBody :
-			                                                                           nullptr;
-			const bool  left = std::string_view(node->name.c_str()).contains("L MagicNode");
-			const auto* strings = RE::FixedStrings::GetSingleton();
-			auto*       other = strings && skeleton ? skeleton->GetObjectByName(left ? strings->npcRMagicNode : strings->npcLMagicNode) : nullptr;
-			const bool  both = !Plugin::ShadowFromEachHand() && other && std::ranges::any_of(lights, [other](RE::NiLight* a_l) {
-				return MagicNodeOf(a_l) == other && Shows(a_l);
-			});
-			if (both) {
-				MoveTo(light, (node->world * LightKit::kHandPoint + other->world * LightKit::kHandPoint) * 0.5f);
-				gShadowsBetween.insert(light);
-				JoinMerge(skeleton == body ? 0 : 1, light);
-				continue;
-			}
-			// its own hand's place, out of her torso when an animation holds the hand against it (her third-person hands only: the
-			// first-person arms are not where that torso is)
-			const auto palm = node->world * LightKit::kHandPoint;
-			const auto out = skeleton && skeleton == body ? LightKit::OutOfBody(body, palm) : palm;
-			if (out.GetDistance(palm) > 0.01f) {
-				MoveTo(light, out);
-				gShadowsBetween.insert(light);
-			} else if (gShadowsBetween.erase(light) > 0) {
-				OutOfThePalm(netimmerse_cast<RE::NiPointLight*>(light), light->parent);
-			}
-		}
-	}
-
-	// the setting in whichever section holds it; parsed, so a repeated key keeps its last value as Open Shaders reads it
-	[[nodiscard]] bool PromoteIn(const nlohmann::json& a_node)
-	{
-		if (a_node.is_object()) {
-			if (const auto it = a_node.find("PromoteNormalToShadow"); it != a_node.end() && it->is_boolean()) {
-				return it->get<bool>();
-			}
-		}
-		if (a_node.is_structured()) {
-			for (const auto& child : a_node) {
-				if (PromoteIn(child)) {
-					return true;
-				}
-			}
-		}
-		return false;
-	}
-
-	// Open Shaders' "Promote Normal Lights to Shadow Casters" makes every light a caster, so both her hand lights cast; it reads
-	// the setting at start
-	[[nodiscard]] bool PromoteOn()
-	{
-		std::ifstream in("Data/SKSE/Plugins/CommunityShaders/SettingsUser.json", std::ios::binary);
-		const auto    json = nlohmann::json::parse(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>(), nullptr, false);
-		return !json.is_discarded() && PromoteIn(json);
-	}
-
-	std::vector<RE::NiPointLight*> gPromotedBetween;  // main thread only; a light is read only while gMagicLights holds it
-
-	// main thread, each frame, with Promote on and no Bottled shadow download: while both her hands are lit and "A shadow from
-	// each hand" is off, their lights sit at one point between them, so she throws one shadow (the same lights, the same brightness)
-	void PlacePromotedHands()
-	{
-		static const bool on = Plugin::InverseSquare() && !REL::Module::IsVR() && !Plugin::ShadowPatch() && PromoteOn();
-		auto*             player = RE::PlayerCharacter::GetSingleton();
-		const auto*       strings = RE::FixedStrings::GetSingleton();
-		if (!on || !player || !strings || (gMagicLights.empty() && gPromotedBetween.empty())) {
-			return;
-		}
-		if (gPromotedBetween.empty() && player->AsActorState()->GetWeaponState() == RE::WEAPON_STATE::kSheathed) {
-			return;  // her hands down: nothing to place and nothing to put back (a draw's first frames already light her hands)
-		}
-		const LightKit::Cost::Pass            pass{ 10, "her shadow, promoted hands" };
-		static std::vector<RE::NiPointLight*> between;
-		between.clear();
-		auto* body = player->Get3D(false);
-		for (const bool first : { false, true }) {
-			auto* root = player->Get3D(first);
-			auto* left = root ? root->GetObjectByName(strings->npcLMagicNode) : nullptr;
-			auto* right = root ? root->GetObjectByName(strings->npcRMagicNode) : nullptr;
-			if (!left || !right) {
-				continue;
-			}
-			if (Plugin::ShadowFromEachHand()) {
-				// the first-person arms are not where her third-person torso is: only that view's lights are kept out of it
-				if (first) {
-					continue;
-				}
-				// each hand's lights at its own palm, out of her torso when an animation holds the hand against it
-				for (auto* any : gMagicLights) {
-					auto*       light = netimmerse_cast<RE::NiPointLight*>(any);
-					const auto* node = light ? MagicNodeOf(light) : nullptr;
-					if (!node || (node != left && node != right)) {
-						continue;
-					}
-					const auto palm = node->world * LightKit::kHandPoint;
-					const auto out = LightKit::OutOfBody(body, palm);
-					if (out.GetDistance(palm) > 0.01f) {
-						MoveTo(light, out);
-						between.push_back(light);
-					}
-				}
-				continue;
-			}
-			if (!HasHandLight(left) || !HasHandLight(right)) {
-				continue;
-			}
-			const auto point = (left->world * LightKit::kHandPoint + right->world * LightKit::kHandPoint) * 0.5f;
-			for (auto* any : gMagicLights) {
-				auto*       light = netimmerse_cast<RE::NiPointLight*>(any);
-				const auto* node = light ? MagicNodeOf(light) : nullptr;
-				if (node && (node == left || node == right)) {
-					MoveTo(light, point);
-					between.push_back(light);
-					JoinMerge(first ? 3 : 2, light);
-				}
-			}
-		}
-		for (auto* light : gPromotedBetween) {
-			if (std::ranges::find(between, light) == between.end() && gMagicLights.contains(light) && light->parent) {
-				OutOfThePalm(light, light->parent);
-			}
-		}
-		gPromotedBetween.assign(between.begin(), between.end());
+		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
+		const bool                      off = Plugin::AllLightsOff();
+		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
+		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
+		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 
 	// what the spell-light hook knew about a light it made: an address and ids only, never a held object
@@ -454,7 +249,6 @@ namespace
 		bool            pending{ false };
 		bool            isHand{ false };
 		bool            left{ false };
-		bool            herShadow{ false };
 		int             waited{ 0 };  // player updates it has waited for its owner's stored 3D (SettleWaitingMade)
 	};
 
@@ -472,8 +266,7 @@ namespace
 		}
 	}
 
-	// main thread: the light found under its owner and noted - its budget and, once Keep.cpp holds it, her shadow twin's pairing;
-	// false while it is not there
+	// main thread: the light found under its owner and noted with its budget; false while it is not there
 	bool TakeMadeLight(const MadeNote& a_note)
 	{
 		RE::NiPointer<RE::NiLight> light;
@@ -487,12 +280,6 @@ namespace
 			NoteMagicLight(light, a_note.key, a_note.ours, a_note.key.empty() ? Pulse::Kind::kNone : a_note.kind, a_note.dressed, nature);
 			if (a_note.budgetCaster != 0 && gMagicLights.contains(light.get())) {
 				gBudgetLights[light.get()] = { a_note.budgetCaster, a_note.distant };
-			}
-			// her shadow twin joins the pairing only once it is kept; one let go before this is never named
-			if (a_note.herShadow && gMagicLights.contains(light.get())) {
-				std::lock_guard lock(gHerShadowLock);
-				gHerShadows.insert(light.get());
-				gHerShadowsAny.store(true, std::memory_order_relaxed);
 			}
 		});
 		return light != nullptr;
@@ -583,15 +370,10 @@ namespace
 		// a casting light it has no config for (an in-memory record can have none)
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
 		RE::NiPointLight*   made = nullptr;
-		Plugin::Dressed     dressed{};          // what a hand light's dress wrote: its Brightness bases (the task carries them)
-		bool                herShadow = false;  // noted in the task, once Keep.cpp holds the light: never a raw pointer before that
+		Plugin::Dressed     dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
 		if (hand) {
-			// her own hand lights cast shadows with the optional Bottled Shaders shadow download; with both hands lit
-			// PlaceHerShadow puts them at one point, so she throws one shadow
-			const bool hers = a_ref && a_ref->IsPlayerRef() && Plugin::ShadowPatch();
-			auto*      use = hers ? Plugin::ShadowTwinOf(a_light) : a_light;
-			made = netimmerse_cast<RE::NiPointLight*>(use->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
-			herShadow = hers && use != a_light && made;
+			// her shadow is cast by a light of our own that carries her hand lights (HandMerge.h, the player update)
+			made = netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
 		} else if (Plugin::IsOurLight(a_light)) {
@@ -651,8 +433,7 @@ namespace
 						.dressed = dressed,
 						.pending = pending,
 						.isHand = hand != nullptr,
-						.left = left,
-						.herShadow = herShadow };
+						.left = left };
 					tasks->AddTask([note = std::move(note)]() mutable {
 						LightKit::Guarded("spell light settle", [&]() { SettleMadeLight(std::move(note)); });
 					});
@@ -853,15 +634,15 @@ namespace
 	{
 		static void thunk(RE::PlayerCharacter* a_this, float a_delta)
 		{
-			// her merged hand lights (MergeHerHands) back to their own values before anything of this frame reads or writes them
+			// her hand lights darkened for the shadow carriers (HandMerge::Carry) back to their own values before anything of this
+			// frame reads or writes them
 			if (!HandMerge::gWritten.empty()) {
-				LightKit::Guarded("her hands merged, taken back", []() { HandMerge::TakeBack(); });
+				LightKit::Guarded("her shadow, taken back", []() { HandMerge::TakeBack(); });
 			}
 			func(a_this, a_delta);
 			LightKit::Guarded("player update", [a_delta]() {
 				// each pass times itself after its own early return (LightKit::Cost::Pass)
 				// first: every list forgets the lights that left the game since the last frame, and they are freed
-				ClearMergeGroups();  // a pass that threw before MergeHerHands leaves no light to count twice
 				Plugin::SweepKeptLights();
 				Plugin::TakeBodyNotes();  // the bodies that came or went on the game's loader threads (Events.cpp)
 				TakeMagicLoads();         // the projectiles, explosions and hazards that loaded on those threads
@@ -871,16 +652,15 @@ namespace
 				HoldBudgetLightsOut();
 				Plugin::UpdateHeldLights();
 				Plugin::UpdateBodyLights();  // the body glow while casting (BodyLights.cpp)
+				Plugin::TickSheathedGlow();  // the Flame Thrall's glow while put away, only after a note (SheathedGlow.cpp)
 				Plugin::UpdateRows();        // the rows of lights along bolts, sprays and cones (Rows.cpp)
-				PlaceHerShadow();
-				PlacePromotedHands();
 				// RE::Light has already written this frame's fades (its update runs inside `func` above): the sliders next, then
 				// the fading module as the final pass, on what the sliders wrote (each fade it writes is reported back -
 				// Brightness.cpp's NoteFadeWrite)
 				Plugin::UpdateBrightness(a_delta);
 				Fade::UpdateHands(a_delta);
-				MergeHerHands();               // after every writer of the hand lights' fades
-				Plugin::TickGroundLights();    // last: off Community Shaders the hand lights' twins copy this frame's numbers (GroundLights.cpp)
+				Plugin::TickGroundLights();    // off Community Shaders the hand lights' twins copy this frame's numbers (GroundLights.cpp)
+				PlaceHerShadow();              // last: her hand and staff lights as every pass above left them
 				Plugin::TickBurningBanners();  // a banner the game said started or stopped burning (BurningBanners.cpp)
 				LightKit::Cost::FrameEnd();
 			});
@@ -1130,6 +910,7 @@ namespace
 		RefSet3D::Install();
 		REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
 		PlayerUpdate::func = vtbl.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::thunk);  // Actor::Update (CommonLib's Actor.cpp)
+		HandMerge::Install();
 		EffectUpdate<RE::ShaderReferenceEffect>::Install();
 		EffectUpdate<RE::ModelReferenceEffect>::Install();
 		ArtInit<RE::ShaderReferenceEffect>::Install();
@@ -1213,11 +994,5 @@ void Plugin::ForgetSpellLights(const GoneLights& a_gone)
 {
 	std::erase_if(gMagicLights, [&](const RE::NiLight* a_l) { return a_gone.contains(a_l); });
 	std::erase_if(gBudgetLights, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
-	{
-		std::lock_guard lock(gHerShadowLock);
-		std::erase_if(gHerShadows, [&](const RE::NiLight* a_l) { return a_gone.contains(a_l); });
-	}
-	std::erase_if(gShadowsBetween, [&](const RE::NiLight* a_l) { return a_gone.contains(a_l); });
-	std::erase_if(gPromotedBetween, [&](const RE::NiPointLight* a_l) { return a_gone.contains(a_l); });
 	ForgetOptionLights(a_gone);
 }

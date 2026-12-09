@@ -24,6 +24,9 @@
 //   [Switches]
 //   Spells - Runes=1            one line per switch; a switch with no line is on. A line for an option that is not
 //                               installed now is kept as it is, so reinstalling the option brings its switch back
+//   [Strengths]
+//   Spells - Runes=100          percent, 25 to 200 - each switch's own strength on top of Brightness (not the Explosions,
+//                               Projectile Lights and Cloaks switches: theirs are the kinds' above); kept like [Switches]
 // Keys and sections match case-insensitively. A value that is not a whole number keeps its default and is named in the log. An old
 // [Brightness] section (the per-option sliders, retired) is passed over; any other section is named in the log.
 //
@@ -37,6 +40,7 @@
 #include "Fade.h"
 #include "FadeSettingsText.h"
 #include "EnbShaderLights.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 #include "EffectElements.h"
 #include "NatureKind.h"
@@ -65,18 +69,25 @@ namespace Plugin
 		std::atomic<bool>               gHands{ true };
 		std::atomic<bool>               gWeapons{ true };
 		std::atomic<bool>               gEnchantedWeapons{ true };
-		std::atomic<bool>               gStrangeRunes{ false };   // 1 = Strange Runes' runes light the casting hands
-		std::atomic<bool>               gHandShadows{ true };     // 1 = both hands lit: each hand casts its own shadow
-		std::atomic<bool>               gBurnEm{ false };         // 1 = Burn'em Banners lights its own banners, ours stands down
-		RE::TESGlobal*                  gBurnEmGlobal = nullptr;  // RELightBurnEmBannersLight: Burn'em's Light Placer rows wait on it == 1
+		std::atomic<bool>               gStrangeRunes{ false };  // 1 = Strange Runes' runes light the casting hands
+		std::atomic<bool>               gHerShadows{ true };     // 1 = her hand and staff lights cast a shadow (Hooks.cpp PlaceHerShadow)
+		std::atomic<bool>               gHandShadows{ false };   // the hand shadow style: 0 = Dynamic, a shadow per lit hand; 1 = Anchored
+		// the Shadows page's Spells ticks (SpellShadow): sprays / streams / bolts, explosions, ground effects, glows on people, enchanted
+		// weapons; false: that kind of spell light casts no shadow
+		std::array<std::atomic<bool>, 5>       gSpellShadows{ true, true, true, true, true };
+		constexpr std::array<std::uint32_t, 5> kSpellShadowBits{ HandMerge::kStreams, HandMerge::kExplosions, HandMerge::kGround, HandMerge::kGlows, HandMerge::kEnchanted };
+		constexpr std::array<const char*, 5>   kSpellShadowKeys{ "StreamShadows", "ExplosionShadows", "GroundShadows", "GlowShadows", "EnchantedShadows" };
+		std::atomic<bool>                      gBurnEm{ false };         // 1 = Burn'em Banners lights its own banners, ours stands down
+		RE::TESGlobal*                         gBurnEmGlobal = nullptr;  // RELightBurnEmBannersLight: Burn'em's Light Placer rows wait on it == 1
 		// frost, earth and stone, water, wind, plants (NatureKind::kSettingKeys): false leaves that kind of spell unlit
 		std::array<std::atomic<bool>, 5>  gNature{ true, true, true, true, true };
+		std::atomic<bool>                 gThrallSheathed{ false };   // 1 = the Flame Thrall keeps its hand glow while put away (SheathedGlow.cpp)
 		std::atomic<bool>                 gEnbShaderLights{ false };  // 1 = ENB Lights For Effect Shaders lights FEC's bodies
 		std::vector<RE::TESEffectShader*> gEnbOurs;                   // our body shaders it lit when the first game loaded (main thread)
 		std::atomic<int>                  gWard{ 0 };
 		std::atomic<int>                  gHandsFor{ 0 };
 		std::atomic<bool>                 gAuto{ true };
-		std::atomic<bool>                 gAllOff{ false };  // his Performance switch (Illuminated's CLAUDE.md): every light of this mod off
+		std::atomic<bool>                 gAllOff{ false };  // the Performance switch: every light of this mod off
 		std::array<std::atomic<int>, 4>   gArt{};            // fire, frost, shock, healing art: 0 = the game's own (DataText::kPickNames)
 		std::atomic<bool>                 gDynamic{ true };
 		std::atomic<bool>                 gDynamicSession{ true };  // what this session's data was read with (FixDynamicLighting)
@@ -132,7 +143,13 @@ namespace Plugin
 			{ "WeaponLights", [] { return gWeapons ? 1 : 0; }, [](int v) { gWeapons = v != 0; } },
 			{ "EnchantedWeapons", [] { return gEnchantedWeapons ? 1 : 0; }, [](int v) { gEnchantedWeapons = v != 0; } },
 			{ "StrangeRunesLight", [] { return gStrangeRunes ? 1 : 0; }, [](int v) { gStrangeRunes = v != 0; } },
-			{ "HandShadows", [] { return gHandShadows ? 1 : 0; }, [](int v) { gHandShadows = v != 0; } },
+			{ "HerShadows", [] { return gHerShadows ? 1 : 0; }, [](int v) { gHerShadows = v != 0; } },
+			{ "HandShadowStyle", [] { return gHandShadows ? 1 : 0; }, [](int v) { gHandShadows = v == 1; } },
+			{ "StreamShadows", [] { return gSpellShadows[0] ? 1 : 0; }, [](int v) { gSpellShadows[0] = v != 0; } },
+			{ "ExplosionShadows", [] { return gSpellShadows[1] ? 1 : 0; }, [](int v) { gSpellShadows[1] = v != 0; } },
+			{ "GroundShadows", [] { return gSpellShadows[2] ? 1 : 0; }, [](int v) { gSpellShadows[2] = v != 0; } },
+			{ "GlowShadows", [] { return gSpellShadows[3] ? 1 : 0; }, [](int v) { gSpellShadows[3] = v != 0; } },
+			{ "EnchantedShadows", [] { return gSpellShadows[4] ? 1 : 0; }, [](int v) { gSpellShadows[4] = v != 0; } },
 			{ "VAERSwirls", [] { return VaerEffectsPercent(); }, [](int v) { SetVaerEffectsPercent(v); } },
 			{ "BurnEmBannersLight", [] { return gBurnEm ? 1 : 0; }, [](int v) { gBurnEm = v != 0; } },
 			{ "FrostLights", [] { return gNature[0] ? 1 : 0; }, [](int v) { gNature[0] = v != 0; } },
@@ -140,6 +157,7 @@ namespace Plugin
 			{ "WaterLights", [] { return gNature[2] ? 1 : 0; }, [](int v) { gNature[2] = v != 0; } },
 			{ "WindLights", [] { return gNature[3] ? 1 : 0; }, [](int v) { gNature[3] = v != 0; } },
 			{ "PlantLights", [] { return gNature[4] ? 1 : 0; }, [](int v) { gNature[4] = v != 0; } },
+			{ "ThrallSheathed", [] { return gThrallSheathed ? 1 : 0; }, [](int v) { gThrallSheathed = v != 0; } },
 			{ "ENBShaderLights", [] { return gEnbShaderLights ? 1 : 0; }, [](int v) { gEnbShaderLights = v != 0; } },
 			{ "WardColor", [] { return gWard.load(); }, [](int v) { gWard = std::clamp(v, 0, 1); } },
 			{ "HandLightsFor", [] { return gHandsFor.load(); }, [](int v) { gHandsFor = std::clamp(v, 0, 3); } },
@@ -158,6 +176,11 @@ namespace Plugin
 		// and put back keeps its switch (the audit, 2026-10-14: the line was dropped at the next save and the switch came
 		// back on). Main thread (LoadSettings, then the save task)
 		std::vector<std::pair<std::string, int>> gOtherSwitches;
+		// [Strengths] lines for options that are not installed now, kept the same way
+		std::vector<std::pair<std::string, int>> gOtherStrengths;
+
+		// a switch whose line carries its own strength (every Configs switch but the kinds')
+		[[nodiscard]] bool OwnStrength(const Option& a_o) { return a_o.switchable && KindOfSwitch(a_o.name) == Strength::kNone; }
 
 		// one [Settings] line; false when the key is not one of ours
 		bool ApplySetting(std::string_view a_key, int a_v)
@@ -212,23 +235,10 @@ namespace Plugin
 				old.art[0], old.art[1], old.art[2], old.art[3], old.dynamic ? "on" : "off");
 		}
 
-		// the Bottled Shaders Shadows installer's pick (his 668): its one-shadow option's marker carries OneShadow=1, where a player
-		// who never saved "A shadow from each hand" starts
-		[[nodiscard]] bool ShadowInstallerPicksOne()
-		{
-			std::ifstream in("Data/SKSE/Plugins/RELightSpellLightingNG/Bottled Shaders Shadows.ini");
-			std::string   line;
-			while (std::getline(in, line)) {
-				std::erase_if(line, [](unsigned char a_c) { return std::isspace(a_c) != 0; });
-				if (SameText(line, "OneShadow=1")) {
-					return true;
-				}
-			}
-			return false;
-		}
-
 		// the file is there and was not read whole (locked, UTF-16, too big, cut short): the defaults this session, never written over
 		std::atomic_bool gUnread{ false };
+		// every such read held only a few letters that are not UTF-8: its values are used
+		std::atomic_bool gDamaged{ false };
 
 		// the file itself: written beside itself and moved over, on the thread that calls it (the main thread - SaveSettings)
 		void WriteSettingsFile()
@@ -255,17 +265,20 @@ namespace Plugin
 			for (const auto& [id, v] : gOtherSwitches) {
 				text << id << "=" << v << "\n";
 			}
+			text << "[Strengths]\n";
+			written.clear();
+			for (const auto& o : Options()) {
+				if (OwnStrength(o) && written.insert(o.id).second) {
+					text << o.id << "=" << o.strength.load() << "\n";
+				}
+			}
+			for (const auto& [id, v] : gOtherStrengths) {
+				text << id << "=" << v << "\n";
+			}
 			const std::string tmp = std::string(kPath) + ".tmp";
 			std::error_code   ec;
-			std::ofstream     out(tmp, std::ios::trunc);
-			if (!out) {
-				SKSE::log::warn("settings: {} could not be written", kPath);
-				return;
-			}
-			out << text.str();
-			out.close();
-			if (!out) {
-				SKSE::log::warn("settings: {} could not be written", kPath);
+			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+				SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
 			} else if (std::filesystem::rename(tmp, kPath, ec); ec) {
 				SKSE::log::warn("settings: {} could not be replaced ({})", kPath, ec.message());
 			}
@@ -274,20 +287,27 @@ namespace Plugin
 	}
 
 	bool SettingsUnread() noexcept { return gUnread.load(std::memory_order_relaxed); }
+	bool SettingsDamaged() noexcept { return gDamaged.load(std::memory_order_relaxed); }
 
 	void LoadSettings(bool a_log)
 	{
 		gOtherSwitches.clear();
-		// a file that is there and could not be read whole keeps the defaults for this session and is never written over; the 2.5-name
-		// file is never written at all, so one of those that cannot be read leaves the new file free to be made
+		gOtherStrengths.clear();
+		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
+		// never written over; the 2.5-name file is never written at all, so one of those that cannot be read leaves the new file free
+		// to be made - but not a damaged one: a new file saved from it would keep its damaged values' defaults and be read in its place
 		const auto from = Fade::SettingsText::ReadFrom(kPath, kOldPath);
 		const auto file = SettingsFile::Whole(from);
 		if (file.Unreadable()) {
 			static std::atomic_bool told{ false };
 			if (!told.exchange(true)) {
-				SKSE::log::warn("settings: {} is there but {}: the defaults are used this session and the file is left as it is", from, file.why);
+				SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
+					file.Damaged() ? "its values are used" : "the defaults are used");
 			}
-			gUnread = gUnread || from == kPath;
+			if (from == kPath || file.Damaged()) {
+				const bool before = gUnread.exchange(true);
+				gDamaged = file.Damaged() && (!before || gDamaged);
+			}
 		}
 		std::istringstream       in(file.text);
 		std::string              line;
@@ -295,7 +315,7 @@ namespace Plugin
 		std::size_t              read = 0;
 		std::vector<std::string> problems;
 		std::vector<std::string> unknown;  // each unknown section named once
-		bool                     picksRead = false, pulseRead = false, dynamicRead = false, handShadowsRead = false;
+		bool                     picksRead = false, pulseRead = false, dynamicRead = false;
 		for (bool first = true; in && std::getline(in, line); first = false) {
 			if (first && line.starts_with("\xEF\xBB\xBF")) {
 				line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -318,8 +338,9 @@ namespace Plugin
 				rest = rest.substr(0, c);  // a comment after the value, as the fading module's file allows
 			}
 			const auto val = Trim(rest);
-			const bool settings = SameText(section, "Settings"), switches = SameText(section, "Switches");
-			if (!settings && !switches) {
+			const bool settings = SameText(section, "Settings"), switches = SameText(section, "Switches"),
+					   strengths = SameText(section, "Strengths");
+			if (!settings && !switches && !strengths) {
 				if (!SameText(section, "Brightness") && std::ranges::find(unknown, section) == unknown.end()) {
 					unknown.push_back(section);  // the retired [Brightness] section is passed over quietly
 					problems.push_back(std::format("[{}]: not a section this mod reads; its lines are passed over", section));
@@ -335,11 +356,23 @@ namespace Plugin
 			if (settings) {
 				picksRead = picksRead || IsPickKey(key);
 				pulseRead = pulseRead || SameText(key, "PulseShapes");
-				handShadowsRead = handShadowsRead || SameText(key, "HandShadows");
 				dynamicRead = dynamicRead || SameText(key, "DynamicLighting");
-				// the glow limit's switch and count and Dim in daylight left the menu in 3.1: an older file's keys pass quietly
-				if (!SameText(key, "GlowLimit") && !SameText(key, "GlowLimitCount") && !SameText(key, "DimInDaylight") && !ApplySetting(key, *v)) {
+				// the glow limit's switch and count and Dim in daylight left the menu in 3.1, "A shadow from each hand" in 4.3: an older
+				// file's keys pass quietly
+				if (!SameText(key, "GlowLimit") && !SameText(key, "GlowLimitCount") && !SameText(key, "DimInDaylight") && !SameText(key, "HandShadows") &&
+					!ApplySetting(key, *v)) {
 					problems.push_back(std::format("{}: not a setting", key));
+				}
+			} else if (strengths) {
+				bool installed = false;
+				for (auto& o : Options()) {
+					if (OwnStrength(o) && SameText(o.id, key)) {
+						o.strength = std::clamp(*v, kStrengthMin, kStrengthMax);
+						installed = true;
+					}
+				}
+				if (!installed) {
+					gOtherStrengths.emplace_back(std::string(key), *v);
 				}
 			} else {
 				bool installed = false;
@@ -357,9 +390,6 @@ namespace Plugin
 		// an unreadable file is not a file with no picks: nothing is carried over from the 2.5 install over it
 		if (!picksRead && !file.Unreadable()) {
 			CarryOldPicks(a_log);
-		}
-		if (!handShadowsRead) {
-			gHandShadows = !ShadowInstallerPicksOne();  // never saved: the shadow installer's pick
 		}
 		if (!pulseRead) {
 			gPulse = !dynamicRead;  // a new player starts on Realistic; one who saved Dynamic Lighting keeps it (On = Regular)
@@ -445,6 +475,53 @@ namespace Plugin
 		}
 		a_percent = std::clamp(a_percent, kStrengthMin, kStrengthMax);
 		if (gStrength[static_cast<std::size_t>(a_kind) - 1].exchange(a_percent) != a_percent) {
+			BumpSettings();
+		}
+	}
+
+	Strength KindOfSwitch(std::string_view a_option)
+	{
+		if (a_option == "Explosions") {
+			return Strength::kExplosions;
+		}
+		if (a_option == "Projectile Lights") {
+			return Strength::kStreams;
+		}
+		return a_option == "Cloaks" ? Strength::kGlows : Strength::kNone;
+	}
+
+	int OptionStrengthPercent(std::size_t a_option)
+	{
+		const auto& opts = Options();
+		return a_option < opts.size() ? opts[a_option].strength.load() : 100;
+	}
+
+	float OptionStrengthOf(std::size_t a_option)
+	{
+		const auto& opts = Options();
+		if (a_option >= opts.size() || !OwnStrength(opts[a_option])) {
+			return 1.0f;
+		}
+		return static_cast<float>(opts[a_option].strength.load()) / 100.0f;
+	}
+
+	// every file of the pack takes it, as SetOptionOn does for the switch
+	void SetOptionStrengthPercent(std::size_t a_option, int a_percent)
+	{
+		auto& opts = Options();
+		if (a_option >= opts.size()) {
+			return;
+		}
+		a_percent = std::clamp(a_percent, kStrengthMin, kStrengthMax);
+		const std::string id = opts[a_option].id;
+		bool              changed = false;
+		for (auto& o : opts) {
+			if (o.id == id && o.strength.load() != a_percent) {
+				o.strength = a_percent;
+				changed = true;
+			}
+		}
+		if (changed) {
 			BumpSettings();
 		}
 	}
@@ -537,6 +614,16 @@ namespace Plugin
 		}
 	}
 
+	bool ThrallSheathedOn() { return gThrallSheathed; }
+
+	void SetThrallSheathedOn(bool a_on)
+	{
+		if (gThrallSheathed.exchange(a_on) != a_on) {
+			BumpSettings();
+			SKSE::log::info("the Flame Thrall {} its glow while put away", a_on ? "keeps" : "loses");
+		}
+	}
+
 	bool AnyNatureOff()
 	{
 		return std::ranges::any_of(gNature, [](const auto& a_on) { return !a_on.load(); });
@@ -567,13 +654,47 @@ namespace Plugin
 		}
 	}
 
-	bool ShadowFromEachHand() { return gHandShadows; }
+	bool HandAndStaffShadows() { return gHerShadows; }
 
-	void SetShadowFromEachHand(bool a_on)
+	void SetHandAndStaffShadows(bool a_on)
+	{
+		if (gHerShadows.exchange(a_on) != a_on) {
+			SKSE::log::info("hand and staff shadows: {}", a_on ? "on" : "off");
+		}
+	}
+
+	bool HandShadowsAnchored() { return gHandShadows; }
+
+	void SetHandShadowsAnchored(bool a_on)
 	{
 		if (gHandShadows.exchange(a_on) != a_on) {
-			SKSE::log::info("a shadow from each hand: {}", a_on ? "on" : "off");
+			SKSE::log::info("hand shadow style: {}", a_on ? "Anchored" : "Dynamic");
 		}
+	}
+
+	bool SpellShadowOn(SpellShadow a_kind)
+	{
+		const auto i = static_cast<std::size_t>(a_kind);
+		return i < gSpellShadows.size() && gSpellShadows[i];
+	}
+
+	void SetSpellShadowOn(SpellShadow a_kind, bool a_on)
+	{
+		const auto i = static_cast<std::size_t>(a_kind);
+		if (i < gSpellShadows.size() && gSpellShadows[i].exchange(a_on) != a_on) {
+			SKSE::log::info("{} turned {}", kSpellShadowKeys[i], a_on ? "on" : "off");
+		}
+	}
+
+	std::uint32_t SpellShadowKinds()
+	{
+		std::uint32_t kinds = 0;
+		for (std::size_t i = 0; i < gSpellShadows.size(); ++i) {
+			if (gSpellShadows[i]) {
+				kinds |= kSpellShadowBits[i];
+			}
+		}
+		return kinds;
 	}
 
 	bool BurnEmBannersLoaded()
@@ -682,7 +803,8 @@ namespace Plugin
 		}
 	}
 
-	// a preset (Menu.cpp, presets kept per lighting): every [Settings] key, and every switch as "switch:<id>"
+	// a preset (Menu.cpp, presets kept per lighting): every [Settings] key, every switch as "switch:<id>" and every switch's own
+	// strength as "strength:<id>"
 	std::vector<std::pair<std::string, int>> SettingsSnapshot()
 	{
 		std::vector<std::pair<std::string, int>> out;
@@ -693,6 +815,9 @@ namespace Plugin
 		for (const auto& o : Options()) {
 			if (o.switchable && seen.insert(o.id).second) {
 				out.emplace_back("switch:" + o.id, o.on ? 1 : 0);
+				if (OwnStrength(o)) {
+					out.emplace_back("strength:" + o.id, o.strength.load());
+				}
 			}
 		}
 		return out;
@@ -706,6 +831,14 @@ namespace Plugin
 				for (std::size_t i = 0; i < Options().size(); ++i) {
 					if (Options()[i].switchable && SameText(Options()[i].id, id)) {
 						SetOptionOn(i, v != 0);
+					}
+				}
+			} else if (key.starts_with("strength:")) {
+				const auto id = std::string_view(key).substr(9);
+				for (std::size_t i = 0; i < Options().size(); ++i) {
+					if (OwnStrength(Options()[i]) && SameText(Options()[i].id, id)) {
+						SetOptionStrengthPercent(i, v);
+						break;  // every file of its pack takes it
 					}
 				}
 			} else if (!ApplySetting(key, v)) {
@@ -733,6 +866,7 @@ namespace Plugin
 	{
 		gSettingsGen.fetch_add(1, std::memory_order_relaxed);
 		NoteSliderLook();
+		NoteSheathedGlow();
 	}
 	std::uint32_t SettingsGeneration() { return gSettingsGen.load(std::memory_order_relaxed); }
 	int           ArtPick(int a_group) { return a_group >= 0 && a_group < 4 ? gArt[static_cast<std::size_t>(a_group)].load() : 0; }

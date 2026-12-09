@@ -34,9 +34,13 @@ namespace Plugin
 			const HandFx*              fx{ nullptr };
 			Pulse::Kind                kind{ Pulse::Kind::kNone };  // its spell's kind, for Realistic
 			std::optional<RE::NiColor> tint;
+			std::optional<RE::NiColor> chosen{};    // a spray's light: its spell's or staff's Choose Your Own Color pick, read each walk
+			RE::FormID                 staff{ 0 };  // a spray's light: the staff that fired it, read once (staffRead), never the hand's later staff
+			bool                       staffRead{ false };
 			const RE::TESBoundObject*  from{ nullptr };  // the object its tint was read for: an art pick changed in the menu reads it again
 			std::uint32_t              tintEpoch{ 0 };
 			Strength                   strength{ Strength::kNone };  // by its object; an enchantment light's is asked each frame
+			std::size_t                option{ kNone };              // the switch whose own strength it answers to; an enchantment light's is asked each frame
 			GroundElement::Element     element{};                    // a ground spell's element, by its hazard's model: [Ground Effects]
 			float                      base{ 0.0f };                 // the fade RE::Light last gave it
 			float                      peak{ 0.0f };                 // the most it gave: held while Dynamic Lighting is off, if it flickers
@@ -44,7 +48,9 @@ namespace Plugin
 			bool                       flickers{ false };            // RE::Light moved that phase: a flickering config, not a one-shot fade
 			bool                       ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
 			bool                       outByUs{ false };             // culled here because its body went: it comes back if its body does
+			bool                       spray{ false };               // a spray's or bolt's own light: a Choose Your Own Color pick colors it
 			bool                       rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
+			bool                       described{ false };           // its object's tint, strength, option, element and spray are read
 			float                      written{ -1.0f };             // the fade we last wrote
 			float                      baseRadius{ 0.0f };           // the reach RE::Light last gave it
 			float                      wroteRadius{ -1.0f };
@@ -111,7 +117,8 @@ namespace Plugin
 			const HandFx* fx{ nullptr };
 			Pulse::Kind   kind{ Pulse::Kind::kNone };
 			bool          hand{ false };
-			Dressed       dressed{};  // what its dress wrote (fade -1: none known)
+			Dressed       dressed{};        // what its dress wrote (fade -1: none known)
+			std::size_t   option{ kNone };  // a hand light: the option whose layer lights it
 		};
 		std::vector<Made> gNew;  // lights made since the last frame
 
@@ -259,7 +266,9 @@ namespace Plugin
 			if (colorRewritten) {
 				a_s.baseDiffuse = data.diffuse;  // RE::Light (or the hand light) gave it this color: the new base
 			}
-			const RE::NiColor own = a_s.tint ? *a_s.tint : a_s.baseDiffuse;
+			// the player's own pick for the spell or staff that fired it wins over the art pick (black when it is Off)
+			const RE::NiColor own = a_s.chosen ? *a_s.chosen : a_s.tint ? *a_s.tint :
+			                                                              a_s.baseDiffuse;
 			// every light keeps its own color, on Vanilla stronger (his 384, as Illuminated)
 			const RE::NiColor color = VanillaLook(a_hue ? LightKit::FleshFx::Shown(*a_hue, own) : own);
 			const bool        again = pulses || (fadeRewritten && (a_scale != 1.0f || !dynamic)) || (radiusRewritten && a_reach != 1.0f) ||
@@ -278,25 +287,30 @@ namespace Plugin
 			if (a_s.ours ? rebase || a_s.baseCutoff < 0.0f : current != a_s.wroteCutoff) {
 				a_s.baseCutoff = current;
 			}
+			// a base of exactly 1 leaves the cutoff to the shader: it is scaled from the cutoff the shader draws it at, and given back
+			// as 1 at rest; a cutoff worked out stays under 1, which the shader would read as "none of its own"
 			float cutoff = a_s.baseCutoff;
 			if ((a_scale != 1.0f || a_reach != 1.0f) && a_s.baseCutoff > 0.0f && a_scale > 0.0f && fade > 0.0f) {
-				const float factor = LightKit::ReachCutoffFactor(a_scale, a_reach, fade / a_scale, a_s.baseCutoff, data.radius.z);
-				cutoff = std::clamp(a_s.baseCutoff * factor, Isl::kLowestCutoff, Isl::kHighestCutoff);
+				const float made = Isl::DrawnCutoff(a_s.baseCutoff);
+				const float factor = LightKit::ReachCutoffFactor(a_scale, a_reach, fade / a_scale, made, data.radius.z);
+				if (a_s.baseCutoff != Isl::kUnsetCutoff || factor != 1.0f) {
+					cutoff = std::clamp(made * factor, Isl::kLowestCutoff, Isl::kHighestCutoff);
+				}
 			}
 			if (cutoff != current) {
-				Isl::SetCutoff(a_light, cutoff);
+				Isl::SetCutoff(a_light, cutoff, Isl::kLowestCutoff, cutoff == a_s.baseCutoff ? (std::max)(cutoff, Isl::kHighestCutoff) : Isl::kHighestCutoff);
 			}
 			a_s.wroteCutoff = Isl::Cutoff(a_light);
 			return again;
 		}
 	}
 
-	void RememberLight(RE::NiLight* a_light, const HandFx* a_fx, Pulse::Kind a_kind, bool a_hand, Dressed a_dressed)
+	void RememberLight(RE::NiLight* a_light, const HandFx* a_fx, Pulse::Kind a_kind, bool a_hand, Dressed a_dressed, std::size_t a_option)
 	{
 		if (a_light) {
 			KeepLight(a_light);
 			std::lock_guard l{ gNewLock };
-			gNew.push_back({ a_light, a_fx, a_kind, a_hand, a_dressed });
+			gNew.push_back({ a_light, a_fx, a_kind, a_hand, a_dressed, a_option });
 			gNewAny.store(true, std::memory_order_relaxed);
 		}
 	}
@@ -388,8 +402,10 @@ namespace Plugin
 				auto& s = gSeen[m.light];
 				s.fx = m.fx;
 				if (m.hand) {
+					s.described = true;  // a hand light answers to its hand's option, never its object's
 					s.ours = true;
 					s.flickers = false;
+					s.option = m.option;
 					// made or re-dressed: what its dress wrote is its base - a pass that scaled it before this list came round (the
 					// fading module, the frame it was made) is never baked in; nothing known: its values now (rebase)
 					s.rebase = !(m.dressed.fade >= 0.0f);
@@ -462,10 +478,36 @@ namespace Plugin
 					niLight->fadeAmount = kMovingLightMark;
 				}
 				KeepLight(niLight);
-				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(base), .from = base, .tintEpoch = epoch, .strength = StrengthOfBase(base), .element = ElementOfBase(base) }).first;
+				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(base), .from = base, .tintEpoch = epoch, .strength = StrengthOfBase(base), .option = OptionOf(base), .element = ElementOfBase(base) }).first;
+				it->second.spray = IsSprayProjectileLight(base);
+				it->second.described = true;
+			} else if (!it->second.described) {
+				// a light its hook's task handed over before any walk met it: its object's data now, the bases its dress wrote kept;
+				// a reference with no base yet (its 3D still loading) is read again on the next walk
+				if (const auto* base = BaseOf(niLight)) {
+					auto& s = it->second;
+					s.tint = TintOf(base);
+					s.from = base;
+					s.tintEpoch = epoch;
+					s.strength = StrengthOfBase(base);
+					s.option = OptionOf(base);
+					s.element = ElementOfBase(base);
+					s.spray = IsSprayProjectileLight(base);
+					s.described = true;
+				}
 			} else if (it->second.tintEpoch != epoch && it->second.from) {
 				it->second.tint = TintOf(it->second.from);
 				it->second.tintEpoch = epoch;
+			}
+			if (it->second.spray) {
+				const auto* ref = ReferenceOf(niLight);
+				const auto* proj = ref && !it->second.staffRead ? ref->As<RE::Projectile>() : nullptr;
+				// read once it has been fired: a light met before its spell or staff is set reads again on the next walk
+				if (proj && (proj->GetProjectileRuntimeData().spell || proj->GetProjectileRuntimeData().weaponSource)) {
+					it->second.staffRead = true;
+					it->second.staff = FiredStaff(ref);
+				}
+				it->second.chosen = FiredChoice(ref, it->second.staff);
 			}
 			// a light of ours left on a body the game has taken away goes out with it: the caster's 3D slot wakes this walk when he goes
 			if (OnGoneBody(niLight)) {
@@ -491,7 +533,9 @@ namespace Plugin
 			const bool  ground = kind == Strength::kGround;
 			const float groundStrength = ground ? GroundElement::StrengthOf(it->second.element) : 1.0f;
 			const float groundReach = ground ? GroundElement::ReachOf(it->second.element) : 1.0f;
-			const bool  again = Apply(niLight, it->second, scale * StrengthOf(kind) * groundStrength, reach * groundReach, dt, enchant ? FleshHueOf(niLight) : nullptr);
+			// its switch's own strength on the Configs page (1 for the kinds' switches, whose kind is taken above)
+			const float own = OptionStrengthOf(enchant ? EnchantOptionOf(niLight) : it->second.option);
+			const bool  again = Apply(niLight, it->second, scale * StrengthOf(kind) * groundStrength * own, reach * groundReach, dt, enchant ? FleshHueOf(niLight) : nullptr);
 			// a hidden light keeps no walk awake (a casting light the game keeps culled while its spell stays selected):
 			// a draw or an art's start wakes the walk when it shows
 			ours = ours || (again && !niLight->GetAppCulled());

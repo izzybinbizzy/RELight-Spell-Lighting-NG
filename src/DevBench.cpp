@@ -15,6 +15,7 @@
 
 #include "Fade.h"
 #include "FadeFormText.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 
 #include "DevBenchGlue.h"
@@ -37,7 +38,7 @@ namespace Plugin
 			R"json({"description":"RELight - Spell Lighting NG - every setting and switch with its value, the lighting found, and what it made and holds now: hand lights, ground lights, held lights, kept lights, and the spray and beam light records it claims. Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
 
 		constexpr const char* kTool =
-			R"json({"description":"RELight - Spell Lighting NG (hand, held and ground lights beside RE::Light, with an SKSE menu): change its settings. action=setting sets one [Settings] key (or switch:<option id>) to a whole number exactly as the menu does (saved, applied on the main thread) and replies with the value it now holds; action=settings lists every key and switch with its value; action=item sets one spell's or weapon's Lights by Item choice (form, choice = auto, off or r,g,b) as the page does; action=menupage value=<0 Lights, 1 Choose Your Own Color, 2 Configs, 3 Praedy's Staves, 4 Performance, -1 closes> draws one menu page in a window of its own for a test (never saved). Read the state with inspect kind=relight.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["setting","settings","item","menupage"]},"key":{"type":"string","description":"setting: a [Settings] key such as Brightness, Reach, HandLights, WardColor, or switch:<option id> (action=settings lists them)"},"value":{"type":"number","description":"setting: a whole number (a switch 0/1, a choice's index, a slider's percent)"},"form":{"type":"string","description":"item: the spell's or weapon's form id, e.g. 0x00012FCD"},"choice":{"type":"string","description":"item: auto, off, or a color r,g,b (0-255 each)"}},"required":["action"]}})json";
+			R"json({"description":"RELight - Spell Lighting NG (hand, held and ground lights beside RE::Light, with an SKSE menu): change its settings. action=setting sets one [Settings] key (or switch:<option id>) to a whole number exactly as the menu does (saved, applied on the main thread) and replies with the value it now holds; action=settings lists every key and switch with its value; action=item sets one spell's or weapon's Lights by Item choice (form, choice = auto, off or r,g,b) as the page does; action=menupage value=<0 Lights, 1 Choose Your Own Color, 2 Configs, 3 Praedy's Staves, 4 Performance, 5 Shadows, -1 closes> draws one menu page in a window of its own for a test (never saved). Read the state with inspect kind=relight.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["setting","settings","item","menupage"]},"key":{"type":"string","description":"setting: a [Settings] key such as Brightness, Reach, HandLights, WardColor, or switch:<option id> (action=settings lists them)"},"value":{"type":"number","description":"setting: a whole number (a switch 0/1, a choice's index, a slider's percent)"},"form":{"type":"string","description":"item: the spell's or weapon's form id, e.g. 0x00012FCD"},"choice":{"type":"string","description":"item: auto, off, or a color r,g,b (0-255 each)"}},"required":["action"]}})json";
 
 		constexpr const char* kMenu =
 			R"json({"description":"RELight - Spell Lighting NG - set=setting key=<[Settings] key or switch:<option id>> value=<whole number> changes a setting exactly as the menu does: saved, and applied on the main thread. The same as the relight.control tool.","inputSchema":{"type":"object","properties":{"set":{"type":"string"},"key":{"type":"string"},"value":{"type":"number"}}}})json";
@@ -91,6 +92,15 @@ namespace Plugin
 						{ "calls", s.calls.load(std::memory_order_relaxed) } });
 				}
 			}
+			// her shadow step (HandMerge): sums, so a test takes the mean of a stretch from two reads
+			const auto& step = HandMerge::gReading;
+			out["herShadow"] = { { "armed", HandMerge::gAimArmed.load(std::memory_order_relaxed) },
+				{ "shifts", step.shifts.load(std::memory_order_relaxed) }, { "shiftSum", step.shiftSum.load(std::memory_order_relaxed) },
+				{ "lastShift", step.lastShift.load(std::memory_order_relaxed) }, { "worstShift", step.worstShift.load(std::memory_order_relaxed) },
+				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
+				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
+				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "handsCut", step.cuts.load(std::memory_order_relaxed) },
+				{ "lastRoots", step.lastRoots.load(std::memory_order_relaxed) } };
 			out["options"] = json::array();
 			for (const auto& o : Options()) {
 				out["options"].push_back({ { "id", o.id }, { "name", o.name }, { "switchable", o.switchable }, { "on", o.on.load() },

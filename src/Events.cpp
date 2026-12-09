@@ -7,6 +7,7 @@
 // event, not copied) and her cell changes. A sink only notes what happened; the main thread's passes act on it.
 
 #include "Fade.h"
+#include "HandMerge.h"
 #include "Plugin.h"
 
 namespace Plugin
@@ -19,7 +20,9 @@ namespace Plugin
 		{
 			RenewHeldLights();
 			RenewBodyLights();
+			DropSheathedGlow();  // made again by its next pass
 			RenewGroundLights();
+			HandMerge::Drop();     // her shadow carriers too: the next player update hangs new ones
 			DropBurningBanners();  // a banner lights again at its next stage
 		}
 
@@ -48,6 +51,12 @@ namespace Plugin
 				LightKit::Guarded("draw event", [a_event]() {
 					using T = SKSE::ActionEvent::Type;
 					const auto type = a_event && a_event->actor ? a_event->type.get() : T::kWeaponSwing;
+					if (a_event && a_event->actor && a_event->actor->GetFormID() == 0x14) {
+						NoteSheathedGlow();  // her draws and sheathes on VR, where her slot 0xA6 is not hooked (SheathedGlow.cpp)
+						if (REL::Module::IsVR()) {
+							NoteArtStarted();  // and her body art culled while her hands were down (BodyLights.cpp)
+						}
+					}
 					if (type == T::kBeginSheathe || type == T::kEndSheathe) {
 						NoteSweep(SweepWhy::kDraw);
 						NoteOptionsLook();  // the sheathed net looks at the enchantment lights again (Options.cpp)
@@ -58,6 +67,7 @@ namespace Plugin
 					}
 					NoteSweep(SweepWhy::kDraw);
 					NoteOptionsLook();
+					NoteArtStarted();  // body art the game culled while sheathed is drawn again, with no start of its own
 					NoteDrawing(a_event->actor->GetFormID());
 					if (a_event->actor->IsPlayerRef()) {
 						WatchWeaponLights();
@@ -79,6 +89,7 @@ namespace Plugin
 					NoteSweep(SweepWhy::kDraw);
 					if (a_draw) {
 						NoteDrawing(a_this->GetFormID());
+						NoteArtStarted();  // body art the game culled while the hands were down is drawn again, with no start of its own
 					}
 				});
 			}
@@ -120,17 +131,22 @@ namespace Plugin
 				// a plain form id read, no game call: the player's reference is always 0x14
 				if (a_event && a_event->actor && a_event->actor->GetFormID() == 0x14) {
 					NoteHerEquip(a_event->baseObject);  // the main thread judges whether it was a weapon or a shield
+					NoteSheathedGlow();                 // a spell put in or taken from her hands while they are down
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
-			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent*, RE::BSTEventSource<RE::TESDeathEvent>*) override
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESDeathEvent* a_event, RE::BSTEventSource<RE::TESDeathEvent>*) override
 			{
 				NoteSweep(SweepWhy::kDeath);
+				if (a_event && a_event->actorDying && a_event->actorDying->GetFormID() == 0x14) {
+					NoteSheathedGlow();  // her death puts the Flame Thrall's glow out: the pass wakes to drop it
+				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
 			RE::BSEventNotifyControl ProcessEvent(const SKSE::CameraEvent*, RE::BSTEventSource<SKSE::CameraEvent>*) override
 			{
 				NoteSweep(SweepWhy::kCamera);
+				NoteSheathedGlow();  // first or third person: the glow moves to the other node
 				return RE::BSEventNotifyControl::kContinue;
 			}
 			RE::BSEventNotifyControl ProcessEvent(const SKSE::NiNodeUpdateEvent*, RE::BSTEventSource<SKSE::NiNodeUpdateEvent>*) override

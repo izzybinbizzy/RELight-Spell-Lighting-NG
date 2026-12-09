@@ -186,7 +186,8 @@ namespace Plugin
 			}
 		}
 		auto* dh = RE::TESDataHandler::GetSingleton();
-		if ((gSpraySet.empty() && beams.empty()) || !dh) {
+		if (!dh) {
+			SKSE::log::warn("stream lights: the game's data handler is missing - no stream light was raised this session");
 			gReady.store(true, std::memory_order_release);
 			return;
 		}

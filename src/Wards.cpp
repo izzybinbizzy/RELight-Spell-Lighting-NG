@@ -20,6 +20,9 @@
 
 #include "Plugin.h"
 
+#include <algorithm>
+#include <unordered_set>
+
 namespace Plugin
 {
 	namespace
@@ -169,15 +172,24 @@ namespace Plugin
 					}
 				}
 			}
+			// an effect is one record for every enchantment carrying it: one that an enchantment without the worn ward also carries keeps
+			// its art for that enchantment's sake
+			std::unordered_set<RE::EffectSetting*> companions, alone;
 			for (auto* ench : dh->GetFormArray<RE::EnchantmentItem>()) {
-				if (!ench || std::ranges::none_of(ench->effects, [&worn](const RE::Effect* a_e) { return a_e && worn.contains(a_e->baseEffect); })) {
+				if (!ench) {
 					continue;
 				}
+				const bool withWorn = std::ranges::any_of(ench->effects, [&worn](const RE::Effect* a_e) { return a_e && worn.contains(a_e->baseEffect); });
 				for (auto* effect : ench->effects) {
 					auto* base = effect ? effect->baseEffect : nullptr;
 					if (base && !worn.contains(base) && !castable.contains(base) && WearsWardArt(base)) {
-						extras.insert(base);
+						(withWorn ? companions : alone).insert(base);
 					}
+				}
+			}
+			for (auto* base : companions) {
+				if (!alone.contains(base)) {
+					extras.insert(base);
 				}
 			}
 			gSilenced.assign(extras.begin(), extras.end());
