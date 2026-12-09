@@ -93,6 +93,7 @@ namespace Plugin
 			RE::NiPoint3                     spot;
 			float                            sinceEnd{ -1.0f };  // seconds since the cone ended; below 0 while it flies
 			int                              nature{ -1 };       // its nature kind (NatureKind.h index), -1 for none
+			bool                             read{ false };      // spell and staff read: once the cone carries its spell or weapon
 		};
 		std::vector<Cloud>    gClouds;
 		constexpr std::size_t kMostClouds = 8;
@@ -327,10 +328,10 @@ namespace Plugin
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
-			const auto* staff = StaffFired::Of(proj);
+			const bool  carried = proj && (spell || proj->GetProjectileRuntimeData().weaponSource);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, staff ? staff->GetFormID() : 0,
-				a_ref->GetPosition(), a_ref->GetPosition(), -1.0f, NatureIndexOf(a_ref->GetBaseObject()) });
+				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, carried ? FiredStaff(a_ref) : 0,
+				a_ref->GetPosition(), a_ref->GetPosition(), -1.0f, NatureIndexOf(a_ref->GetBaseObject()), carried });
 			return true;
 		}
 
@@ -340,6 +341,14 @@ namespace Plugin
 		{
 			if (a_c.root && a_c.root->parent && a_c.ref && a_c.ref->Get3D() == a_c.root.get()) {
 				a_c.spot = a_c.launch + (a_c.ref->GetPosition() - a_c.launch) * BeamRow::kCloudAlong;
+				if (const auto* proj = a_c.read ? nullptr : a_c.ref->As<RE::Projectile>()) {
+					const auto& rt = proj->GetProjectileRuntimeData();
+					if (rt.spell || rt.weaponSource) {  // hung before its launch data was set: read once it is
+						a_c.spell = rt.spell ? rt.spell->GetFormID() : 0;
+						a_c.staff = FiredStaff(proj);
+						a_c.read = true;
+					}
+				}
 			} else if (a_c.sinceEnd < 0.0f) {
 				a_c.sinceEnd = 0.0f;
 				a_c.root.reset();  // the cone is let go: only where its cloud is stays
