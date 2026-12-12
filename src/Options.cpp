@@ -408,12 +408,85 @@ namespace Plugin
 		std::atomic<bool> gOptionsLook{ true };
 		constexpr int     kWeaponChecks = 8;
 
-		bool InScene(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light)
+		// her light's scene entry, null while it is out of the scene; a_shadow tells which of the two lists holds it
+		[[nodiscard]] RE::BSLight* EntryOf(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, bool& a_shadow)
 		{
 			auto& rt = a_ssn->GetRuntimeData();
-			return std::ranges::any_of(rt.activeLights, [a_light](const auto& b) { return b && b->light.get() == a_light; }) ||
-			       std::ranges::any_of(rt.activeShadowLights, [a_light](const auto& b) { return b && b->light.get() == a_light; });
+			for (const auto& b : rt.activeLights) {
+				if (b && b->light.get() == a_light) {
+					a_shadow = false;
+					return b.get();
+				}
+			}
+			for (const auto& b : rt.activeShadowLights) {
+				if (b && b->light.get() == a_light) {
+					a_shadow = true;
+					return b.get();
+				}
+			}
+			return nullptr;
 		}
+
+		// what RE::Light registers a light with when its config sets nothing (its config.h defaults: portal strict, never fades,
+		// land and water lit, falloff 1, near 5, depth bias 1, no shadow)
+		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ReLightDefaults()
+		{
+			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS p{};
+			p.dynamic = true;
+			p.shadowLight = false;
+			p.portalStrict = true;
+			p.affectLand = true;
+			p.affectWater = true;
+			p.neverFades = true;
+			p.fov = RE::NI_TWO_PI;
+			p.falloff = 1.0f;
+			p.nearDistance = 5.0f;
+			p.depthBias = 1.0f;
+			return p;
+		}
+
+		// the values the scene was given for a light, read back off its entry (ShadowSceneNode::AddLight, Signatures 106326 / 108612):
+		// dynamic, portal strict, land and water at the entry's +0x46-+0x62, never fades in the byte CommonLib names lodFade (+0x63);
+		// a shadow light's depth bias and scene graph index; a spot's falloff, near and its half angle's tan at +0x560 (2 atan gives
+		// the fov back), a parabolic one all round (two pi) or a hemisphere (pi). The shadow fields are read off VR only: their VR
+		// places are not read, and ReLight VR makes no enchantment light yet (CLAUDE.md, the VR enchantment line)
+		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(RE::BSLight* a_entry, bool a_shadow)
+		{
+			auto p = ReLightDefaults();
+			p.dynamic = a_entry->dynamic;
+			p.portalStrict = a_entry->portalStrict;
+			p.affectLand = a_entry->affectLand;
+			p.affectWater = a_entry->affectWater;
+			p.neverFades = a_entry->lodFade;
+			if (!a_shadow || REL::Module::IsVR()) {
+				return p;
+			}
+			auto* shadow = static_cast<RE::BSShadowLight*>(a_entry);
+			p.shadowLight = true;
+			p.depthBias = shadow->GetRuntimeData().shadowBiasScale;
+			p.sceneGraphIndex = shadow->GetRuntimeData().sceneGraphIndex;
+			if (auto* spot = skyrim_cast<RE::BSShadowFrustumLight*>(shadow)) {
+				const auto& s = spot->GetShadowFrustumLightRuntimeData();
+				p.fov = 2.0f * std::atan(s.semiWidth);
+				p.falloff = s.falloff;
+				p.nearDistance = s.nearDistance;
+			} else {
+				p.fov = shadow->GetIsOmniLight() ? RE::NI_TWO_PI : RE::NI_PI;
+			}
+			return p;
+		}
+
+		// how each of her enchantment lights was registered, read while it was in the scene, so one put back is registered as
+		// RE::Light registered it (its config's portal strict, shadow and the rest; RE::Light's own re-add, ReinitializeEnchantmentLights,
+		// passes its config's values too). Kept by address with RE::Light's config id (the light's +0x138, which RE::Light writes);
+		// the address is compared with the lights the walk just found, never read through. Main thread
+		struct Registered
+		{
+			const RE::NiLight*                       light{ nullptr };
+			std::uint32_t                            config{ 0 };
+			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
+		};
+		std::vector<Registered> gRegistered;
 
 		void GiveBackDroppedWeaponLights(RE::ShadowSceneNode* a_ssn, bool a_timed)
 		{
@@ -449,9 +522,30 @@ namespace Plugin
 					});
 				}
 			}
+			// a light no longer under her weapon or shield is forgotten
+			std::erase_if(gRegistered, [](const Registered& a_r) {
+				return std::ranges::none_of(mine, [&a_r](const RE::NiPointLight* a_l) { return a_l == a_r.light; });
+			});
 			static std::uint32_t logged = 0;
 			for (auto* light : mine) {
-				if (light->parent && !InScene(a_ssn, light) && LightKit::AddToScene(a_ssn, light, 1.0f, false)) {
+				if (!light->parent) {
+					continue;
+				}
+				const std::uint32_t config = light->GetLightRuntimeData().unk138;
+				auto                kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
+				bool                shadow = false;
+				if (auto* entry = EntryOf(a_ssn, light, shadow)) {
+					const auto params = ParamsOf(entry, shadow);
+					if (kept != gRegistered.end()) {
+						*kept = { light, config, params };
+					} else {
+						gRegistered.push_back({ light, config, params });
+					}
+					continue;
+				}
+				// not read while it was in the scene, or a new light of another config at that address: RE::Light's defaults
+				const auto params = kept != gRegistered.end() && kept->config == config ? kept->params : ReLightDefaults();
+				if (a_ssn->AddLight(light, params)) {
 					gOptionsLook.store(true, std::memory_order_relaxed);  // the sheathed net and the switches see it too
 					if (logged < 5) {
 						++logged;
