@@ -418,7 +418,10 @@ namespace Plugin
 			kQueued
 		};
 
-		[[nodiscard]] InScene WhereIs(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, RE::BSLight*& a_entry)
+		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(const RE::BSLight* a_entry);
+
+		// a plain entry's registration is read here, under the lock, so the scene never frees the entry while it is read
+		[[nodiscard]] InScene WhereIs(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, RE::ShadowSceneNode::LIGHT_CREATE_PARAMS& a_params)
 		{
 			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
 			auto&      rt = a_ssn->GetRuntimeData();
@@ -427,7 +430,7 @@ namespace Plugin
 			// the put-back, so an add queued in that short gap can still be doubled, as before this read
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
-				a_entry = it->get();
+				a_params = ParamsOf(it->get());
 				return InScene::kPlain;
 			}
 			if (std::ranges::any_of(rt.activeShadowLights, is)) {
@@ -512,17 +515,17 @@ namespace Plugin
 				if (!light->parent) {
 					continue;
 				}
-				const std::uint32_t config = light->GetLightRuntimeData().unk138;
-				auto                kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
-				RE::BSLight*        entry = nullptr;
-				const auto          where = WhereIs(a_ssn, light, entry);
+				const std::uint32_t                      config = light->GetLightRuntimeData().unk138;
+				auto                                     kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
+				RE::ShadowSceneNode::LIGHT_CREATE_PARAMS read{};
+				const auto                               where = WhereIs(a_ssn, light, read);
 				// in the scene: its registration as it stands now is kept, whoever made it (an entry this put back itself holds the
 				// values it was put back with, so reading it changes nothing; RE::Light's own re-add is read the next time)
 				if (where == InScene::kPlain) {
 					if (kept != gRegistered.end()) {
-						*kept = { light, config, ParamsOf(entry) };
+						*kept = { light, config, read };
 					} else {
-						gRegistered.push_back({ light, config, ParamsOf(entry) });
+						gRegistered.push_back({ light, config, read });
 					}
 					continue;
 				}
