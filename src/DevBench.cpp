@@ -179,7 +179,7 @@ namespace Plugin
 					now = value;
 				}
 			}
-			DevBenchGlue::Emit("relight.settingChanged", json{ { "key", found }, { "value", now } });
+			DevBenchGlue::Emit("relight.settingChanged", [&] { return json{ { "key", found }, { "value", now } }; });
 			return json{ { "ok", true }, { "key", found }, { "value", now }, { "note", "applied to the lights at the next frame" } };
 		}
 
