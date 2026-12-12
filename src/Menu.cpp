@@ -528,6 +528,7 @@ namespace Plugin
 			}
 			std::istringstream in(file.text);
 			std::string        line;
+			bool               inPreset = false;  // under a valid header: an invalid one ends the preset before it too
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -545,14 +546,15 @@ namespace Plugin
 				if (t.front() == '[' && t.back() == ']') {
 					const auto section = t.substr(1, t.size() - 2);
 					const auto bar = section.find('|');
-					if (bar != std::string_view::npos && bar + 1 < section.size()) {
+					inPreset = bar != std::string_view::npos && bar + 1 < section.size();
+					if (inPreset) {
 						gPresets.push_back({ std::string(section.substr(0, bar)), std::string(section.substr(bar + 1)), {} });
 					}
 					continue;
 				}
 				const auto eq = t.find('=');
 				int        v = 0;
-				if (eq != std::string_view::npos && !gPresets.empty()) {
+				if (eq != std::string_view::npos && inPreset) {
 					const auto val = t.substr(eq + 1);
 					if (const auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), v); ec == std::errc{}) {
 						gPresets.back().values.emplace_back(std::string(t.substr(0, eq)), v);

@@ -91,10 +91,18 @@ namespace Plugin
 			RE::NiPointer<RE::NiPointLight> light;
 			float                           written{ -1.0f }, wroteReach{ -1.0f };
 			bool                            seen{ false };
-			bool                            hers{ false };   // on the player: never counted under the cap
-			float                           distSq{ 0.0f };  // its actor's squared distance to her, this frame
-			float                           fec{ 1.0f };     // FEC's body fade, read off the live effect at the last walk
+			bool                            hers{ false };    // on the player: never counted under the cap
+			float                           distSq{ 0.0f };   // its actor's squared distance to her, this frame
+			float                           fec{ 1.0f };      // FEC's body fade, read off the live effect at the last walk
+			bool                            shadow{ false };  // added as a shadow light (ShadowFor at its making)
 		};
+
+		// whether a glow is added as a shadow light: her Candlelight with the optional Bottled Shaders shadow download; on Community
+		// Shaders every glow on her while the Glows tick is on (Community Shaders' shadow system casts it; no carrier there)
+		[[nodiscard]] bool ShadowFor(bool a_hers, const Stream& a_body)
+		{
+			return a_hers && (LightLimitFix() ? !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows) : ShadowPatch() && a_body.key == "lightspellactorfx");
+		}
 
 		// past the cap a nearer glow takes the farthest one's place only when it is clearly nearer (3/4 of the distance), so two
 		// casters at about the same distance never trade places every frame
@@ -294,12 +302,8 @@ namespace Plugin
 				const float       fade = body->fade * a_scale * t.fec * OptionStrengthOf(body->option);  // its switch's own strength too
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
-				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download; on Community Shaders every glow on
-				// her casts its own through Community Shaders' shadow system while the Glows tick is on (no carrier there)
-				const bool byShaders = LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows);
-				// on Community Shaders the Glows tick decides for every glow on her, Candlelight's too; elsewhere the patch's Candlelight
-				const bool shadow = hers && (LightLimitFix() ? byShaders : ShadowPatch() && body->key == "lightspellactorfx");
-				auto*      bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
+				const bool        shadow = ShadowFor(hers, *body);
+				auto*             bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
 				if (!bs) {
 					if (failed != gFailed.end()) {
 						failed->retryAt = gUpdate + kRetryUpdates;
@@ -314,7 +318,7 @@ namespace Plugin
 					gFailed.erase(failed);  // made at last: a later failure warns again
 				}
 				gLive.push_back(
-					{ art, body, t.node, RE::NiPointer<RE::BSLight>(bs), RE::NiPointer<RE::NiPointLight>(light), fade, reach, true, hers, t.distSq, t.fec });
+					{ art, body, t.node, RE::NiPointer<RE::BSLight>(bs), RE::NiPointer<RE::NiPointLight>(light), fade, reach, true, hers, t.distSq, t.fec, shadow });
 				if (++gMade <= 16) {
 					SKSE::log::info("[BODY] {} | on {:08X} at {} | fade {:.2f} | radius {:.0f}", body->key, t.formId, node->name.c_str(), fade, reach);
 				}
@@ -460,9 +464,10 @@ namespace Plugin
 				return;
 			}
 			const float distSq = actor == player ? 0.0f : player->GetPosition().GetSquaredDistance(actor->GetPosition());
-			// already lit: kept, unless its node was rebuilt (a view switch, a new 3D) - then it is made again below
+			// already lit: kept, unless its node was rebuilt (a view switch, a new 3D) or its shadow setting moved - then it is made
+			// again below (MakeQueued takes the old one off first)
 			const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art == art; });
-			if (have != gLive.end() && have->node.get() == node && have->body == body) {
+			if (have != gLive.end() && have->node.get() == node && have->body == body && have->shadow == ShadowFor(actor == player, *body)) {
 				have->seen = true;
 				have->fec = fec;
 				have->distSq = distSq;

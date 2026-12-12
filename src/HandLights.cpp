@@ -413,7 +413,9 @@ namespace Plugin
 		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
 		ApplyEnbShaderLights();  // ENB Lights For Effect Shaders' light on FEC's bodies: back with its switch on, or with all ours off
 		{
-			std::lock_guard l{ gLock };
+			// first the records' write lock, then the hand lights' own: the cast hook takes them in that order too
+			std::unique_lock writing{ RecordsWriting() };
+			std::lock_guard  l{ gLock };
 			gInUse.clear();
 			const bool on = HandLightsOn() && !AllLightsOff() && !StrangeRunesHands();
 			for (auto& [key, copy] : gCopies) {
@@ -512,6 +514,12 @@ namespace Plugin
 			return std::filesystem::exists("Data/SKSE/Plugins/RELightSpellLightingNG/Bottled Shaders Shadows.ini", ec);
 		}();
 		return on;
+	}
+
+	std::shared_mutex& RecordsWriting()
+	{
+		static std::shared_mutex writing;
+		return writing;
 	}
 
 	RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light)

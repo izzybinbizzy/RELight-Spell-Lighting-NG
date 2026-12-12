@@ -64,7 +64,21 @@ namespace Plugin
 			std::uint32_t                           tintEpoch{ 0 };        // an art pick changed in the menu: the tint is read again
 			Fired                                   fired;                 // the staff that fired it (KeepFired)
 			std::size_t                             shadowAt{ SIZE_MAX };  // the light added as a shadow light (her row on Community Shaders)
+			std::uint32_t                           shadowTryAt{ 0 };      // a shadow light the scene refused: the row is hung again from this frame
 		};
+
+		// the row pass's own frame count (a refused shadow light's retry)
+		std::uint32_t           gRowFrame = 0;
+		constexpr std::uint32_t kShadowRetryFrames = 60;
+
+		// her own row's middle light is a shadow light on Community Shaders while the Streams tick is on: Community Shaders' shadow
+		// system casts the stream's shadow (no carrier there)
+		[[nodiscard]] bool RowShadowWanted(RE::TESObjectREFR* a_ref)
+		{
+			auto*      proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
+			const auto shooter = proj ? proj->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			return LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kStreams) && shooter && shooter->IsPlayerRef();
+		}
 		// a projectile parked while it flies, with the staff that fired it
 		struct Waiting
 		{
@@ -434,10 +448,8 @@ namespace Plugin
 			const auto most = isl ? kMostPerRow : static_cast<std::size_t>(BeamRow::PlainLights());
 			const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), recipe->second.reach, kRowHeight);
 			const auto n = (std::min)(want.size(), kMostRowLights - gLights);
-			// on Community Shaders the middle light of her own row is a shadow light while the Streams tick is on: Community
-			// Shaders' shadow system casts the stream's shadow (no carrier there); fixed when the row is hung
-			const auto shooter = proj->GetProjectileRuntimeData().shooter.get();
-			const bool rowShadow = LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kStreams) && shooter && shooter->IsPlayerRef();
+			// a change of the Streams tick while it flies, or a shadow light the scene refused, hangs the row again (UpdateRows)
+			const bool rowShadow = RowShadowWanted(a_ref);
 			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {}, TintOf(base),
 				TintEpoch(), a_fired };
 			for (std::size_t i = 0; i < n; ++i) {
@@ -459,6 +471,9 @@ namespace Plugin
 			}
 			if (live.lights.empty()) {
 				return false;
+			}
+			if (rowShadow && live.shadowAt >= live.lights.size()) {
+				live.shadowTryAt = gRowFrame + kShadowRetryFrames;
 			}
 			if (gMade < 6) {
 				SKSE::log::info("[ROW] {:08X} | {} light(s) along {:.0f} | reach target {:.0f} | fade {:.2f}", base->GetFormID(), live.lights.size(),
@@ -635,6 +650,7 @@ namespace Plugin
 		if (!gRowsAwake.load(std::memory_order_relaxed)) {
 			return;
 		}
+		++gRowFrame;
 		const LightKit::Cost::Pass pass{ 9, "rows" };
 		auto*                      scene = LightKit::Scene();
 		// main thread; swapped with the queue, so neither list's storage is made again each frame. Each id is looked up now: only a live
@@ -673,8 +689,11 @@ namespace Plugin
 		ForgetIf(scene, [](const Live& a_live) {
 			const bool  gone = !a_live.root->parent || !a_live.ref || a_live.ref->Get3D() != a_live.root.get();
 			const Fired fired = gone ? a_live.fired : KeepFired(a_live.ref.get(), a_live.fired);
-			const bool  off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
-			                  SpellRowOff(a_live.ref.get(), fired.staff);
+			// its shadow wanted and not there (the tick moved, or the scene refused it a while ago), or there and not wanted: hung again
+			const bool remake = !gone && gRowFrame >= a_live.shadowTryAt &&
+			                    RowShadowWanted(a_live.ref.get()) != (a_live.shadowAt < a_live.lights.size());
+			const bool off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
+			                 SpellRowOff(a_live.ref.get(), fired.staff) || remake;
 			if (off && !gone) {
 				gParked.push_back({ a_live.ref, fired });
 			}

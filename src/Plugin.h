@@ -8,6 +8,8 @@
 
 #include "LightKit.h"
 
+#include <shared_mutex>
+
 #include <array>
 #include <cstdint>
 
@@ -481,6 +483,9 @@ namespace Plugin
 	[[nodiscard]] RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light);
 	// a hand record in use whose twin could not be made: her hands keep the carrier on Community Shaders
 	[[nodiscard]] bool ShadowTwinsMissing();
+	// the hand records and their twins are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
+	// one and the game makes its light, so no cast reads a record half written. Taken before the hand lights' own lock, never inside it
+	[[nodiscard]] std::shared_mutex& RecordsWriting();
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);

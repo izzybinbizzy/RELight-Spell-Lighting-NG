@@ -223,6 +223,19 @@ namespace
 		return HandMerge::KindByOwner(a_light, owner, ours);
 	}
 
+	// a light the scene holds as a shadow light casts its own shadow (Community Shaders' system draws it): the carrier leaves it. Asked
+	// only for her own hand and spell lights while the carrier looks at them, under the scene's light lock (main thread)
+	bool CastsOwn(RE::NiPointLight* a_light)
+	{
+		auto* scene = LightKit::Scene();
+		if (!scene || !a_light) {
+			return false;
+		}
+		auto&                     lists = scene->GetRuntimeData();
+		const RE::BSSpinLockGuard guard(lists.lightQueueLock);
+		return std::ranges::any_of(lists.activeShadowLights, [a_light](const RE::NiPointer<RE::BSLight>& a_bs) { return a_bs && a_bs->light.get() == a_light; });
+	}
+
 	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
 	// own: Dynamic, one per lit hand, or Anchored, one steady shadow from between them (HandMerge.h)
 	void PlaceHerShadow()
@@ -232,12 +245,13 @@ namespace
 		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
 		if (Plugin::LightLimitFix()) {
-			// Community Shaders: its own shadow system casts her hands', staves', body glows' and rows' shadows from our lights added
-			// as shadow lights (MakeMagicLight's twin, Held.cpp, BodyLights.cpp, Rows.cpp); the carrier keeps only the kinds RE::Light
-			// makes itself, which reach the scene through RE::Light's own call with no shadow flag of ours
-			constexpr std::uint32_t reLights = HandMerge::kExplosions | HandMerge::kGround | HandMerge::kEnchanted;
-			// a hand record whose shadow twin could not be made casts plain: the carrier stays for her hands then
-			HandMerge::Carry(mod, Plugin::ShadowTwinsMissing() && Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds() & reLights);
+			// Community Shaders: its own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
+			// BodyLights.cpp, Rows.cpp); the carrier takes only a light that casts none of its own, judged by the scene's own list - a
+			// plain record's cast, one made before its twin, a refused registration, RE::Light's own kinds - and casts it the one way
+			// the menu shows here (Dynamic)
+			static constexpr HandMerge::Mod byShaders{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf, .castsOwn = CastsOwn };
+			HandMerge::gAnchored.store(false, std::memory_order_relaxed);
+			HandMerge::Carry(byShaders, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 			return;
 		}
 		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
@@ -385,8 +399,11 @@ namespace
 			// shadow light and Community Shaders' own shadow system casts it (every other caster wears the plain record); elsewhere a
 			// light of our own carries her hand lights (HandMerge.h, the player update). The record is read at the cast: a change of the
 			// switch takes hold at her next cast
-			auto* record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
+			// the record is read whole: a menu change writes the records under this lock, held alone (ApplyHandLights)
+			std::shared_lock writing{ Plugin::RecordsWriting() };
+			auto*            record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
 			made = netimmerse_cast<RE::NiPointLight*>(record->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
+			writing.unlock();
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
 		} else if (Plugin::IsOurLight(a_light)) {
