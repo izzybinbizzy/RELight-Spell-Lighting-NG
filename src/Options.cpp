@@ -422,7 +422,8 @@ namespace Plugin
 		{
 			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
 			auto&      rt = a_ssn->GetRuntimeData();
-			// other threads queue adds, under the queue's lock (Keep.cpp reads the queues the same way)
+			// other threads queue adds: the queue's lock is held over every read, so a light moved out of the queue between them is
+			// never missed (and read as out, then registered twice)
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
 				a_entry = it->get();
@@ -431,8 +432,8 @@ namespace Plugin
 			if (std::ranges::any_of(rt.activeShadowLights, is)) {
 				return InScene::kShadow;
 			}
-			// RE::Light's own add, queued or parked: putting it back now would register it twice
-			return std::ranges::any_of(rt.lightQueueAdd, is) || std::ranges::any_of(rt.unk190, is) ? InScene::kQueued : InScene::kOut;
+			// RE::Light's own add, queued this frame: putting it back now would register it twice
+			return std::ranges::any_of(rt.lightQueueAdd, is) ? InScene::kQueued : InScene::kOut;
 		}
 
 		// the five flags the scene was given for a plain light, read back off its entry (ShadowSceneNode::AddLight 106326 stores each
