@@ -385,7 +385,8 @@ namespace Plugin
 		// RE::Light puts the player's enchantment lights back into the scene only when she goes indoors or outdoors
 		// (ReinitializeEnchantmentLights): after an outdoor-to-outdoor fast travel her drawn weapon's light stays out of it until
 		// a new equip makes a new light. For four seconds after her cell changes, she draws or equips (Events.cpp), twice a second, her
-		// drawn weapons' RE::Light lights missing from both lists are added back; nothing is walked the rest of the time.
+		// drawn weapons' RE::Light lights missing from both lists and from the add queue are added back; nothing is walked the rest of
+		// the time.
 		std::atomic<int> gWeaponChecks{ 0 };
 		// her last equip's base id from the event sink (any thread), and whether more than one came before the main thread looked
 		std::atomic<RE::FormID> gHerEquip{ 0 };
@@ -419,8 +420,8 @@ namespace Plugin
 
 		[[nodiscard]] InScene WhereIs(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, RE::BSLight*& a_entry)
 		{
-			const auto  is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
-			const auto& rt = a_ssn->GetRuntimeData();
+			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
+			auto&      rt = a_ssn->GetRuntimeData();
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
 				a_entry = it->get();
 				return InScene::kPlain;
@@ -428,7 +429,9 @@ namespace Plugin
 			if (std::ranges::any_of(rt.activeShadowLights, is)) {
 				return InScene::kShadow;
 			}
-			// RE::Light's own add, queued this frame: putting it back now would register it twice
+			// RE::Light's own add, queued this frame: putting it back now would register it twice. Other threads fill the queue,
+			// so it is read under its lock, as LightKit::TakeOff reads it
+			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			return std::ranges::any_of(rt.lightQueueAdd, is) ? InScene::kQueued : InScene::kOut;
 		}
 
@@ -460,6 +463,7 @@ namespace Plugin
 			const RE::NiLight*                       light{ nullptr };
 			std::uint32_t                            config{ 0 };
 			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
+			bool                                     read{ true };  // false: put back by the fallback below, so its entry is ours, not RE::Light's
 		};
 		std::vector<Registered> gRegistered;
 
@@ -510,12 +514,18 @@ namespace Plugin
 				auto                kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
 				RE::BSLight*        entry = nullptr;
 				const auto          where = WhereIs(a_ssn, light, entry);
-				if (where == InScene::kPlain) {
-					const auto params = ParamsOf(entry);
+				const bool          same = kept != gRegistered.end() && kept->config == config;
+				const auto          keep = [&](const Registered& a_r) {
 					if (kept != gRegistered.end()) {
-						*kept = { light, config, params };
+						*kept = a_r;
 					} else {
-						gRegistered.push_back({ light, config, params });
+						gRegistered.push_back(a_r);
+					}
+				};
+				if (where == InScene::kPlain) {
+					// an entry this put back itself holds our values, not RE::Light's: never taken as its registration
+					if (!same || kept->read) {
+						keep({ light, config, ParamsOf(entry), true });
 					}
 					continue;
 				}
@@ -524,8 +534,12 @@ namespace Plugin
 				}
 				// as it was registered when it was read in the scene; never read (or another config at that address): the plain
 				// registration with portals off, as this put it back before it read entries
-				const bool known = kept != gRegistered.end() && kept->config == config;
-				if (known ? a_ssn->AddLight(light, kept->params) != nullptr : LightKit::AddToScene(a_ssn, light, 1.0f, false) != nullptr) {
+				const bool known = same && kept->read;
+				const bool back = known ? a_ssn->AddLight(light, kept->params) != nullptr : LightKit::AddToScene(a_ssn, light, 1.0f, false) != nullptr;
+				if (back && !known) {
+					keep({ light, config, {}, false });
+				}
+				if (back) {
 					gOptionsLook.store(true, std::memory_order_relaxed);  // the sheathed net and the switches see it too
 					if (logged < 5) {
 						++logged;
