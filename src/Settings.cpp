@@ -760,7 +760,7 @@ namespace Plugin
 
 	bool EnbShaderActor(const RE::Actor* a_actor)
 	{
-		// its own ini: 0 the player, 1 and followers, 2 everyone (its default)
+		// its own ini: 0 the player (its default), 1 and followers, 2 or more everyone
 		static const int valid = EnbShaderLights::ValidActors();
 		return a_actor && (valid >= 2 || a_actor->IsPlayerRef() || (valid == 1 && a_actor->IsPlayerTeammate()));
 	}

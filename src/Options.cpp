@@ -408,36 +408,42 @@ namespace Plugin
 		std::atomic<bool> gOptionsLook{ true };
 		constexpr int     kWeaponChecks = 8;
 
-		// her light's scene entry, null while it is out of the scene; a_shadow tells which of the two lists holds it
-		[[nodiscard]] RE::BSLight* EntryOf(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, bool& a_shadow)
+		// where her light stands in the scene now: in its plain list (its entry), in its shadow list, waiting in the add queue, or out
+		enum class InScene
 		{
-			auto& rt = a_ssn->GetRuntimeData();
-			for (const auto& b : rt.activeLights) {
-				if (b && b->light.get() == a_light) {
-					a_shadow = false;
-					return b.get();
-				}
+			kOut,
+			kPlain,
+			kShadow,
+			kQueued
+		};
+
+		[[nodiscard]] InScene WhereIs(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, RE::BSLight*& a_entry)
+		{
+			const auto  is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
+			const auto& rt = a_ssn->GetRuntimeData();
+			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
+				a_entry = it->get();
+				return InScene::kPlain;
 			}
-			for (const auto& b : rt.activeShadowLights) {
-				if (b && b->light.get() == a_light) {
-					a_shadow = true;
-					return b.get();
-				}
+			if (std::ranges::any_of(rt.activeShadowLights, is)) {
+				return InScene::kShadow;
 			}
-			return nullptr;
+			// RE::Light's own add, queued this frame: putting it back now would register it twice
+			return std::ranges::any_of(rt.lightQueueAdd, is) ? InScene::kQueued : InScene::kOut;
 		}
 
-		// what RE::Light registers a light with when its config sets nothing (its config.h defaults: portal strict, never fades,
-		// land and water lit, falloff 1, near 5, depth bias 1, no shadow)
-		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ReLightDefaults()
+		// the values the scene was given for a plain light, read back off its entry (ShadowSceneNode::AddLight 106326 stores each
+		// byte as given: dynamic, portal strict, land and water at +0x46-+0x62, never fades at +0x63, which CommonLib names lodFade -
+		// Signatures 106326 +0x1D9 / +0x232). A shadow entry is never read: Open Shaders' Promote makes shadow lights of plain ones
+		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(const RE::BSLight* a_entry)
 		{
 			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS p{};
-			p.dynamic = true;
+			p.dynamic = a_entry->dynamic;
 			p.shadowLight = false;
-			p.portalStrict = true;
-			p.affectLand = true;
-			p.affectWater = true;
-			p.neverFades = true;
+			p.portalStrict = a_entry->portalStrict;
+			p.affectLand = a_entry->affectLand;
+			p.affectWater = a_entry->affectWater;
+			p.neverFades = a_entry->lodFade;
 			p.fov = RE::NI_TWO_PI;
 			p.falloff = 1.0f;
 			p.nearDistance = 5.0f;
@@ -445,39 +451,8 @@ namespace Plugin
 			return p;
 		}
 
-		// the values the scene was given for a light, read back off its entry (ShadowSceneNode::AddLight, Signatures 106326 / 108612):
-		// dynamic, portal strict, land and water at the entry's +0x46-+0x62, never fades in the byte CommonLib names lodFade (+0x63);
-		// a shadow light's depth bias and scene graph index; a spot's falloff, near and its half angle's tan at +0x560 (2 atan gives
-		// the fov back), a parabolic one all round (two pi) or a hemisphere (pi). The shadow fields are read off VR only: their VR
-		// places are not read, and ReLight VR makes no enchantment light yet (CLAUDE.md, the VR enchantment line)
-		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(RE::BSLight* a_entry, bool a_shadow)
-		{
-			auto p = ReLightDefaults();
-			p.dynamic = a_entry->dynamic;
-			p.portalStrict = a_entry->portalStrict;
-			p.affectLand = a_entry->affectLand;
-			p.affectWater = a_entry->affectWater;
-			p.neverFades = a_entry->lodFade;
-			if (!a_shadow || REL::Module::IsVR()) {
-				return p;
-			}
-			auto* shadow = static_cast<RE::BSShadowLight*>(a_entry);
-			p.shadowLight = true;
-			p.depthBias = shadow->GetRuntimeData().shadowBiasScale;
-			p.sceneGraphIndex = shadow->GetRuntimeData().sceneGraphIndex;
-			if (auto* spot = skyrim_cast<RE::BSShadowFrustumLight*>(shadow)) {
-				const auto& s = spot->GetShadowFrustumLightRuntimeData();
-				p.fov = 2.0f * std::atan(s.semiWidth);
-				p.falloff = s.falloff;
-				p.nearDistance = s.nearDistance;
-			} else {
-				p.fov = shadow->GetIsOmniLight() ? RE::NI_TWO_PI : RE::NI_PI;
-			}
-			return p;
-		}
-
 		// how each of her enchantment lights was registered, read while it was in the scene, so one put back is registered as
-		// RE::Light registered it (its config's portal strict, shadow and the rest; RE::Light's own re-add, ReinitializeEnchantmentLights,
+		// RE::Light registered it (its config's portal strict and the rest; RE::Light's own re-add, ReinitializeEnchantmentLights,
 		// passes its config's values too). Kept by address with RE::Light's config id (the light's +0x138, which RE::Light writes);
 		// the address is compared with the lights the walk just found, never read through. Main thread
 		struct Registered
@@ -533,9 +508,10 @@ namespace Plugin
 				}
 				const std::uint32_t config = light->GetLightRuntimeData().unk138;
 				auto                kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
-				bool                shadow = false;
-				if (auto* entry = EntryOf(a_ssn, light, shadow)) {
-					const auto params = ParamsOf(entry, shadow);
+				RE::BSLight*        entry = nullptr;
+				const auto          where = WhereIs(a_ssn, light, entry);
+				if (where == InScene::kPlain) {
+					const auto params = ParamsOf(entry);
 					if (kept != gRegistered.end()) {
 						*kept = { light, config, params };
 					} else {
@@ -543,9 +519,13 @@ namespace Plugin
 					}
 					continue;
 				}
-				// not read while it was in the scene, or a new light of another config at that address: RE::Light's defaults
-				const auto params = kept != gRegistered.end() && kept->config == config ? kept->params : ReLightDefaults();
-				if (a_ssn->AddLight(light, params)) {
+				if (where != InScene::kOut) {
+					continue;
+				}
+				// as it was registered when it was read in the scene; never read (or another config at that address): the plain
+				// registration with portals off, as this put it back before it read entries
+				const bool known = kept != gRegistered.end() && kept->config == config;
+				if (known ? a_ssn->AddLight(light, kept->params) != nullptr : LightKit::AddToScene(a_ssn, light, 1.0f, false) != nullptr) {
 					gOptionsLook.store(true, std::memory_order_relaxed);  // the sheathed net and the switches see it too
 					if (logged < 5) {
 						++logged;
