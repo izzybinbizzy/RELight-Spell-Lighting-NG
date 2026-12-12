@@ -236,7 +236,8 @@ namespace
 			// as shadow lights (MakeMagicLight's twin, Held.cpp, BodyLights.cpp, Rows.cpp); the carrier keeps only the kinds RE::Light
 			// makes itself, which reach the scene through RE::Light's own call with no shadow flag of ours
 			constexpr std::uint32_t reLights = HandMerge::kExplosions | HandMerge::kGround | HandMerge::kEnchanted;
-			HandMerge::Carry(mod, false, off ? 0 : Plugin::SpellShadowKinds() & reLights);
+			// a hand record whose shadow twin could not be made casts plain: the carrier stays for her hands then
+			HandMerge::Carry(mod, Plugin::ShadowTwinsMissing() && Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds() & reLights);
 			return;
 		}
 		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());

@@ -479,6 +479,8 @@ namespace Plugin
 	[[nodiscard]] bool HerShadowsByShaders();
 	// the same hand record with the omni shadow flag, for her own casts on Community Shaders; a_light itself when it has none
 	[[nodiscard]] RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light);
+	// a hand record in use whose twin could not be made: her hands keep the carrier on Community Shaders
+	[[nodiscard]] bool ShadowTwinsMissing();
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);

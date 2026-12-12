@@ -65,7 +65,8 @@ namespace Plugin
 		// each hand record in use -> its shadow twin (the same values with the omni shadow flag), made on the main thread in
 		// ApplyHandLights and read by the light hook under gLock: the game adds a light made from a record with a shadow flag as a
 		// shadow light (GenDynamic, Signatures 17610 +0x4AB)
-		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gShadowTwins;  // the same key -> its light record
+		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gShadowTwins;
+		bool                                                             gTwinsMissing{ false };  // a record in use has no twin (under gLock)  // the same key -> its light record
 
 		[[nodiscard]] bool AutoKey(std::string_view a_key) { return a_key.starts_with(kAutoPrefix); }
 
@@ -150,7 +151,9 @@ namespace Plugin
 		}
 
 		// vanilla MagicLightFrostHand01's shape (falloff 1, field of view 90, near clip 1) with the layer's color, reach and strength
-		void Fill(RE::TESObjectLIGH* a_light, const Hand& a_hand)
+		// a_extra: flags the record carries beyond the hand's own (a shadow twin's omni shadow), written in the same store, so a cast on
+		// another thread never reads the record without them
+		void Fill(RE::TESObjectLIGH* a_light, const Hand& a_hand, std::uint32_t a_extra = 0)
 		{
 			auto& d = a_light->data;
 			d.time = -1;
@@ -163,7 +166,7 @@ namespace Plugin
 			if (a_hand.inverseSquare) {
 				flags |= kLighInverseSquare;
 			}
-			d.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags);
+			d.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags | a_extra);
 			d.fallofExponent = 1.0f;
 			d.fov = 90.0f;
 			d.nearDistance = 1.0f;
@@ -425,15 +428,20 @@ namespace Plugin
 					gInUse[copy] = &gAutoHands.find(key)->second;
 				}
 			}
-			// every record in use gets its twin in the values it wears now; a twin is made once and kept, like its record
-			for (const auto& [copy, hand] : gInUse) {
-				auto& twin = gShadowTwins[copy];
-				if (!twin) {
-					twin = LightKit::NewForm<RE::TESObjectLIGH>();
-				}
-				if (twin) {
-					Fill(twin, *hand);
-					twin->data.flags.set(RE::TES_LIGHT_FLAGS::kOmniShadow);
+			// on Community Shaders every record in use gets its twin in the values it wears now (made once and kept, like its record);
+			// elsewhere no cast reads a twin, so none is made. A twin that could not be made is counted: her hand keeps the carrier
+			gTwinsMissing = false;
+			if (LightLimitFix()) {
+				for (const auto& [copy, hand] : gInUse) {
+					auto& twin = gShadowTwins[copy];
+					if (!twin) {
+						twin = LightKit::NewForm<RE::TESObjectLIGH>();
+					}
+					if (twin) {
+						Fill(twin, *hand, static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kOmniShadow));
+					} else {
+						gTwinsMissing = true;
+					}
 				}
 			}
 			std::size_t autoLit = 0;
@@ -514,6 +522,12 @@ namespace Plugin
 	}
 
 	bool HerShadowsByShaders() { return LightLimitFix() && HandAndStaffShadows() && !AllLightsOff(); }
+
+	bool ShadowTwinsMissing()
+	{
+		std::lock_guard l{ gLock };
+		return gTwinsMissing;
+	}
 
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)
 	{

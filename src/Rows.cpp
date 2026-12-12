@@ -22,6 +22,8 @@
 #include "Plugin.h"
 #include "StaffFired.h"
 
+#include <cstdint>
+
 namespace Plugin
 {
 	namespace
@@ -58,9 +60,10 @@ namespace Plugin
 			RE::NiPointer<RE::TESObjectREFR>        ref;
 			const RowRecipe*                        recipe{ nullptr };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			std::optional<RE::NiColor>              tint;            // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
-			std::uint32_t                           tintEpoch{ 0 };  // an art pick changed in the menu: the tint is read again
-			Fired                                   fired;           // the staff that fired it (KeepFired)
+			std::optional<RE::NiColor>              tint;                  // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
+			std::uint32_t                           tintEpoch{ 0 };        // an art pick changed in the menu: the tint is read again
+			Fired                                   fired;                 // the staff that fired it (KeepFired)
+			std::size_t                             shadowAt{ SIZE_MAX };  // the light added as a shadow light (her row on Community Shaders)
 		};
 		// a projectile parked while it flies, with the staff that fired it
 		struct Waiting
@@ -448,6 +451,9 @@ namespace Plugin
 				light->local.translate = {};
 				light->local.scale = 1.0f;
 				if (auto* bs = LightKit::Hang(node, light, a_scene, 2.0f, true, rowShadow && i == n / 2)) {
+					if (rowShadow && i == n / 2) {
+						live.shadowAt = live.lights.size();
+					}
 					live.lights.emplace_back(bs);
 				}
 			}
@@ -540,12 +546,20 @@ namespace Plugin
 				const auto  kind = flickers && PulseRealistic() ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
 				const auto  seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
 				const float own = OptionStrengthOf(rec.option);  // its switch's own strength (1 for Projectile Lights, the streams' kind)
-				for (std::size_t i = 0; i < live.lights.size(); ++i) {
-					auto* light = live.lights[i] ? netimmerse_cast<RE::NiPointLight*>(live.lights[i]->light.get()) : nullptr;
+				// the shadow light keeps the middle spot of the layout as it is now, and the light that had that spot takes the shadow
+				// light's own: a row an impact cuts short keeps its shadow while it is lit
+				const std::size_t mid = row.size() / 2;
+				for (std::size_t li = 0; li < live.lights.size(); ++li) {
+					auto* light = live.lights[li] ? netimmerse_cast<RE::NiPointLight*>(live.lights[li]->light.get()) : nullptr;
 					if (!light) {
 						continue;
 					}
-					if (i >= row.size()) {  // a row cut so short it needs fewer: the spare lights rest dark at the hand
+					std::size_t i = li;
+					if (live.shadowAt < live.lights.size() && !row.empty()) {
+						i = li == live.shadowAt ? mid : li == mid ? live.shadowAt :
+						                                            li;
+					}
+					if (row.empty() || i >= row.size()) {  // a row cut so short it needs fewer: the spare lights rest dark at the hand
 						Dress(light, color, 0.0f, 1.0f, isl);
 						light->local.translate = {};
 						continue;

@@ -1012,7 +1012,9 @@ namespace Plugin
 				SetHandAndStaffShadows(herShadows);
 				SaveSettings();
 			}
-			MenuStyle::Tip(T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
+			MenuStyle::Tip(LightLimitFix() ?
+							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them. On Community Shaders a change takes hold at the next cast or draw.") :
+							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
 
 			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
 			const std::vector<const char*> styleTips{ T("A light in each hand: each hand casts its own shadow, and both move with the arms, as two lamps would."),

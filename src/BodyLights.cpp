@@ -297,7 +297,8 @@ namespace Plugin
 				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download; on Community Shaders every glow on
 				// her casts its own through Community Shaders' shadow system while the Glows tick is on (no carrier there)
 				const bool byShaders = LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows);
-				const bool shadow = hers && ((ShadowPatch() && body->key == "lightspellactorfx") || byShaders);
+				// on Community Shaders the Glows tick decides for every glow on her, Candlelight's too; elsewhere the patch's Candlelight
+				const bool shadow = hers && (LightLimitFix() ? byShaders : ShadowPatch() && body->key == "lightspellactorfx");
 				auto*      bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
 				if (!bs) {
 					if (failed != gFailed.end()) {
