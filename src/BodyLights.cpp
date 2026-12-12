@@ -294,8 +294,10 @@ namespace Plugin
 				const float       fade = body->fade * a_scale * t.fec * OptionStrengthOf(body->option);  // its switch's own strength too
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
-				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download
-				const bool shadow = hers && ShadowPatch() && body->key == "lightspellactorfx";
+				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download; on Community Shaders every glow on
+				// her casts its own through Community Shaders' shadow system while the Glows tick is on (no carrier there)
+				const bool byShaders = LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows);
+				const bool shadow = hers && ((ShadowPatch() && body->key == "lightspellactorfx") || byShaders);
 				auto*      bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
 				if (!bs) {
 					if (failed != gFailed.end()) {

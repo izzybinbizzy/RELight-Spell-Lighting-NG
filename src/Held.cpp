@@ -496,7 +496,9 @@ namespace Plugin
 			if (centre) {
 				placed.at = *centre;
 			}
-			auto* bs = MakeOwnLight(placed, fade, reach, w.node, scene, kLightName, light);
+			// on Community Shaders her staff's and weapon's light is a shadow light of its own (no carrier there); made so at its draw
+			const bool shadow = w.actor == player && HerShadowsByShaders();
+			auto*      bs = MakeOwnLight(placed, fade, reach, w.node, scene, kLightName, light, shadow);
 			if (!bs) {
 				if (const auto failed = std::ranges::find_if(gFailed, [&w](const Failed& f) { return f.Is(w); }); failed != gFailed.end()) {
 					failed->retryAt = gUpdate + kRetryUpdates;

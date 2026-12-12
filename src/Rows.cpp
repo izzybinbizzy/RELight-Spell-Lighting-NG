@@ -431,6 +431,10 @@ namespace Plugin
 			const auto most = isl ? kMostPerRow : static_cast<std::size_t>(BeamRow::PlainLights());
 			const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), recipe->second.reach, kRowHeight);
 			const auto n = (std::min)(want.size(), kMostRowLights - gLights);
+			// on Community Shaders the middle light of her own row is a shadow light while the Streams tick is on: Community
+			// Shaders' shadow system casts the stream's shadow (no carrier there); fixed when the row is hung
+			const auto shooter = proj->GetProjectileRuntimeData().shooter.get();
+			const bool rowShadow = LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kStreams) && shooter && shooter->IsPlayerRef();
 			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {}, TintOf(base),
 				TintEpoch(), a_fired };
 			for (std::size_t i = 0; i < n; ++i) {
@@ -443,7 +447,7 @@ namespace Plugin
 				Dress(light, recipe->second.color, 0.0f, 1.0f, isl);  // dark until UpdateRows lays it out
 				light->local.translate = {};
 				light->local.scale = 1.0f;
-				if (auto* bs = LightKit::Hang(node, light, a_scene, 2.0f)) {
+				if (auto* bs = LightKit::Hang(node, light, a_scene, 2.0f, true, rowShadow && i == n / 2)) {
 					live.lights.emplace_back(bs);
 				}
 			}

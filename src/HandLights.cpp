@@ -60,8 +60,12 @@ namespace Plugin
 		std::unordered_map<std::string, RE::TESObjectLIGH*>       gCopies;
 		std::unordered_map<const RE::TESObjectLIGH*, const Hand*> gInUse;
 		std::size_t                                               gLit = 0, gAutoLit = 0;
-		std::map<std::string, Hand, std::less<>>                  gAutoHands;   // "auto r,g,b" -> its hand (stable: a map's nodes never move)
-		std::unordered_map<std::string, RE::TESObjectLIGH*>       gAutoCopies;  // the same key -> its light record
+		std::map<std::string, Hand, std::less<>>                  gAutoHands;  // "auto r,g,b" -> its hand (stable: a map's nodes never move)
+		std::unordered_map<std::string, RE::TESObjectLIGH*>       gAutoCopies;
+		// each hand record in use -> its shadow twin (the same values with the omni shadow flag), made on the main thread in
+		// ApplyHandLights and read by the light hook under gLock: the game adds a light made from a record with a shadow flag as a
+		// shadow light (GenDynamic, Signatures 17610 +0x4AB)
+		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gShadowTwins;  // the same key -> its light record
 
 		[[nodiscard]] bool AutoKey(std::string_view a_key) { return a_key.starts_with(kAutoPrefix); }
 
@@ -421,6 +425,17 @@ namespace Plugin
 					gInUse[copy] = &gAutoHands.find(key)->second;
 				}
 			}
+			// every record in use gets its twin in the values it wears now; a twin is made once and kept, like its record
+			for (const auto& [copy, hand] : gInUse) {
+				auto& twin = gShadowTwins[copy];
+				if (!twin) {
+					twin = LightKit::NewForm<RE::TESObjectLIGH>();
+				}
+				if (twin) {
+					Fill(twin, *hand);
+					twin->data.flags.set(RE::TES_LIGHT_FLAGS::kOmniShadow);
+				}
+			}
 			std::size_t autoLit = 0;
 			// the keys of spells of a nature kind switched off, and of the rest: a hand's light whose key only the first hold goes out now
 			std::unordered_set<std::string> natureOffKeys, natureOnKeys;
@@ -490,6 +505,15 @@ namespace Plugin
 		}();
 		return on;
 	}
+
+	RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light)
+	{
+		std::lock_guard l{ gLock };
+		const auto      it = a_light ? gShadowTwins.find(a_light) : gShadowTwins.end();
+		return it != gShadowTwins.end() && it->second ? it->second : a_light;
+	}
+
+	bool HerShadowsByShaders() { return LightLimitFix() && HandAndStaffShadows() && !AllLightsOff(); }
 
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)
 	{

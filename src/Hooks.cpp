@@ -231,6 +231,14 @@ namespace
 		const bool                      off = Plugin::AllLightsOff();
 		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
+		if (Plugin::LightLimitFix()) {
+			// Community Shaders: its own shadow system casts her hands', staves', body glows' and rows' shadows from our lights added
+			// as shadow lights (MakeMagicLight's twin, Held.cpp, BodyLights.cpp, Rows.cpp); the carrier keeps only the kinds RE::Light
+			// makes itself, which reach the scene through RE::Light's own call with no shadow flag of ours
+			constexpr std::uint32_t reLights = HandMerge::kExplosions | HandMerge::kGround | HandMerge::kEnchanted;
+			HandMerge::Carry(mod, false, off ? 0 : Plugin::SpellShadowKinds() & reLights);
+			return;
+		}
 		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 
@@ -372,8 +380,12 @@ namespace
 		RE::NiPointLight*   made = nullptr;
 		Plugin::Dressed     dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
 		if (hand) {
-			// her shadow is cast by a light of our own that carries her hand lights (HandMerge.h, the player update)
-			made = netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
+			// her shadow: on Community Shaders her cast is made from the record's shadow twin, so the game adds her casting light as a
+			// shadow light and Community Shaders' own shadow system casts it (every other caster wears the plain record); elsewhere a
+			// light of our own carries her hand lights (HandMerge.h, the player update). The record is read at the cast: a change of the
+			// switch takes hold at her next cast
+			auto* record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
+			made = netimmerse_cast<RE::NiPointLight*>(record->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
 		} else if (Plugin::IsOurLight(a_light)) {

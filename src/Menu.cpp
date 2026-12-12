@@ -1017,8 +1017,10 @@ namespace Plugin
 			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
 			const std::vector<const char*> styleTips{ T("A light in each hand: each hand casts its own shadow, and both move with the arms, as two lamps would."),
 				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
-			int                            handStyle = HandShadowsAnchored() ? 1 : 0;
-			ImGuiMCP::BeginDisabled(!herShadows);
+			// on Community Shaders its own shadow system casts each hand's shadow: Dynamic only, the style cannot change it there
+			const bool csStyle = LightLimitFix();
+			int        handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
+			ImGuiMCP::BeginDisabled(!herShadows || csStyle);
 			ImGuiMCP::SetNextItemWidth(220.0f);
 			if (ChoiceCombo(T("Hand shadow style"), handStyle, styles, styleTips)) {
 				SetHandShadowsAnchored(handStyle == 1);
