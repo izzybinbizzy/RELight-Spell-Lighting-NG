@@ -422,8 +422,9 @@ namespace Plugin
 		{
 			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
 			auto&      rt = a_ssn->GetRuntimeData();
-			// other threads queue adds: the queue's lock is held over every read, so a light moved out of the queue between them is
-			// never missed (and read as out, then registered twice)
+			// other threads queue adds, and the scene moves them into its lists under this lock (its light pass 106335 and queue
+			// processing 106336 take it first): held over every read, a light moving between them is never missed. It is let go before
+			// the put-back, so an add queued in that short gap can still be doubled, as before this read
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
 				a_entry = it->get();
