@@ -438,6 +438,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t LiveHeldLights();
 	void                      NoteDrawing(RE::FormID a_actor);  // a weapon draw began or ended (any thread; Events.cpp)
 	void                      WatchWeaponLights();              // her cell changed, she drew or equipped: her weapon lights checked a while (any thread)
+	void                      ForgetWeaponRegistrations();      // a game loaded: no light of the last one is known by its address (main thread)
 	void                      NoteHerEquip(RE::FormID a_base);  // she equipped or unequipped something (any thread; judged on the main thread)
 	void                      WatchEvents();                    // at data load: the event sinks (Events.cpp)
 	void                      TakeBodyNotes();                  // main thread, once a frame: a body came or went on a loader thread (Events.cpp)

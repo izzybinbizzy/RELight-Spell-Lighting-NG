@@ -422,6 +422,9 @@ namespace Plugin
 		{
 			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
 			auto&      rt = a_ssn->GetRuntimeData();
+			// other threads queue adds: the queue's lock is held over all three reads, so a light moved out of the queue between
+			// them is never missed (and read as out, then registered twice)
+			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
 				a_entry = it->get();
 				return InScene::kPlain;
@@ -429,15 +432,14 @@ namespace Plugin
 			if (std::ranges::any_of(rt.activeShadowLights, is)) {
 				return InScene::kShadow;
 			}
-			// RE::Light's own add, queued this frame: putting it back now would register it twice. Other threads fill the queue,
-			// so it is read under its lock, as LightKit::TakeOff reads it
-			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
+			// RE::Light's own add, queued this frame: putting it back now would register it twice
 			return std::ranges::any_of(rt.lightQueueAdd, is) ? InScene::kQueued : InScene::kOut;
 		}
 
-		// the values the scene was given for a plain light, read back off its entry (ShadowSceneNode::AddLight 106326 stores each
+		// the five flags the scene was given for a plain light, read back off its entry (ShadowSceneNode::AddLight 106326 stores each
 		// byte as given: dynamic, portal strict, land and water at +0x46-+0x62, never fades at +0x63, which CommonLib names lodFade -
-		// Signatures 106326 +0x1D9 / +0x232). A shadow entry is never read: Open Shaders' Promote makes shadow lights of plain ones
+		// Signatures 106326 +0x1D9 / +0x232); fov, falloff, near and depth bias reach only a shadow light, and a restricted node or
+		// lens flare is not carried. A shadow entry is never read: Open Shaders' Promote makes shadow lights of plain ones
 		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(const RE::BSLight* a_entry)
 		{
 			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS p{};
@@ -463,7 +465,8 @@ namespace Plugin
 			const RE::NiLight*                       light{ nullptr };
 			std::uint32_t                            config{ 0 };
 			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
-			bool                                     read{ true };  // false: put back by the fallback below, so its entry is ours, not RE::Light's
+			const RE::BSLight*                       ours{ nullptr };  // the entry this put back last (compared, never read through)
+			bool                                     known{ false };   // params were read off an entry RE::Light made
 		};
 		std::vector<Registered> gRegistered;
 
@@ -523,9 +526,10 @@ namespace Plugin
 					}
 				};
 				if (where == InScene::kPlain) {
-					// an entry this put back itself holds our values, not RE::Light's: never taken as its registration
-					if (!same || kept->read) {
-						keep({ light, config, ParamsOf(entry), true });
+					// the entry this put back itself holds our values, not RE::Light's: never taken as its registration (a new entry
+					// RE::Light made for it, after a re-add of its own, is)
+					if (!same || entry != kept->ours) {
+						keep({ light, config, ParamsOf(entry), nullptr, true });
 					}
 					continue;
 				}
@@ -534,12 +538,10 @@ namespace Plugin
 				}
 				// as it was registered when it was read in the scene; never read (or another config at that address): the plain
 				// registration with portals off, as this put it back before it read entries
-				const bool known = same && kept->read;
-				const bool back = known ? a_ssn->AddLight(light, kept->params) != nullptr : LightKit::AddToScene(a_ssn, light, 1.0f, false) != nullptr;
-				if (back && !known) {
-					keep({ light, config, {}, false });
-				}
+				const bool         known = same && kept->known;
+				const RE::BSLight* back = known ? a_ssn->AddLight(light, kept->params) : LightKit::AddToScene(a_ssn, light, 1.0f, false);
 				if (back) {
+					keep({ light, config, known ? kept->params : RE::ShadowSceneNode::LIGHT_CREATE_PARAMS{}, back, known });
 					gOptionsLook.store(true, std::memory_order_relaxed);  // the sheathed net and the switches see it too
 					if (logged < 5) {
 						++logged;
@@ -628,7 +630,10 @@ namespace Plugin
 		std::erase_if(gEnchant, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
 		std::erase_if(gEnchantKind, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
 		std::erase_if(gFlesh, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
+		std::erase_if(gRegistered, [&](const Registered& a_r) { return a_gone.contains(a_r.light); });
 	}
+
+	void ForgetWeaponRegistrations() { gRegistered.clear(); }
 
 	void NoteOptionsLook() { gOptionsLook.store(true, std::memory_order_relaxed); }
 
