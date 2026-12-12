@@ -239,7 +239,10 @@ namespace
 			Plugin::SyncBurnEmGlobal();
 			Plugin::ApplyWards("a save loaded");  // a ward mod that resets art at load may have put it back
 			Plugin::RefindHandLights();           // Dynamic Wards 2.0's ranked hand art, set at data load in whichever order
-			Plugin::ForgetWeaponRegistrations();
+			// a failed load keeps the game that was running, and its lights' registrations with it
+			if (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->data) {
+				Plugin::ForgetWeaponRegistrations();
+			}
 			Plugin::WatchWeaponLights();  // a loaded game is a cell change of hers
 			Plugin::NoteOptionsLook();
 			Plugin::NoteSweep(Plugin::SweepWhy::kGameLoad);

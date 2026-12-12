@@ -422,8 +422,7 @@ namespace Plugin
 		{
 			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
 			auto&      rt = a_ssn->GetRuntimeData();
-			// other threads queue adds: the queue's lock is held over all three reads, so a light moved out of the queue between
-			// them is never missed (and read as out, then registered twice)
+			// other threads queue adds, under the queue's lock (Keep.cpp reads the queues the same way)
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
 				a_entry = it->get();
@@ -432,8 +431,8 @@ namespace Plugin
 			if (std::ranges::any_of(rt.activeShadowLights, is)) {
 				return InScene::kShadow;
 			}
-			// RE::Light's own add, queued this frame: putting it back now would register it twice
-			return std::ranges::any_of(rt.lightQueueAdd, is) ? InScene::kQueued : InScene::kOut;
+			// RE::Light's own add, queued or parked: putting it back now would register it twice
+			return std::ranges::any_of(rt.lightQueueAdd, is) || std::ranges::any_of(rt.unk190, is) ? InScene::kQueued : InScene::kOut;
 		}
 
 		// the five flags the scene was given for a plain light, read back off its entry (ShadowSceneNode::AddLight 106326 stores each
@@ -465,8 +464,6 @@ namespace Plugin
 			const RE::NiLight*                       light{ nullptr };
 			std::uint32_t                            config{ 0 };
 			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
-			const RE::BSLight*                       ours{ nullptr };  // the entry this put back last (compared, never read through)
-			bool                                     known{ false };   // params were read off an entry RE::Light made
 		};
 		std::vector<Registered> gRegistered;
 
@@ -517,19 +514,13 @@ namespace Plugin
 				auto                kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
 				RE::BSLight*        entry = nullptr;
 				const auto          where = WhereIs(a_ssn, light, entry);
-				const bool          same = kept != gRegistered.end() && kept->config == config;
-				const auto          keep = [&](const Registered& a_r) {
-					if (kept != gRegistered.end()) {
-						*kept = a_r;
-					} else {
-						gRegistered.push_back(a_r);
-					}
-				};
+				// in the scene: its registration as it stands now is kept, whoever made it (an entry this put back itself holds the
+				// values it was put back with, so reading it changes nothing; RE::Light's own re-add is read the next time)
 				if (where == InScene::kPlain) {
-					// the entry this put back itself holds our values, not RE::Light's: never taken as its registration (a new entry
-					// RE::Light made for it, after a re-add of its own, is)
-					if (!same || entry != kept->ours) {
-						keep({ light, config, ParamsOf(entry), nullptr, true });
+					if (kept != gRegistered.end()) {
+						*kept = { light, config, ParamsOf(entry) };
+					} else {
+						gRegistered.push_back({ light, config, ParamsOf(entry) });
 					}
 					continue;
 				}
@@ -538,10 +529,8 @@ namespace Plugin
 				}
 				// as it was registered when it was read in the scene; never read (or another config at that address): the plain
 				// registration with portals off, as this put it back before it read entries
-				const bool         known = same && kept->known;
-				const RE::BSLight* back = known ? a_ssn->AddLight(light, kept->params) : LightKit::AddToScene(a_ssn, light, 1.0f, false);
-				if (back) {
-					keep({ light, config, known ? kept->params : RE::ShadowSceneNode::LIGHT_CREATE_PARAMS{}, back, known });
+				const bool known = kept != gRegistered.end() && kept->config == config;
+				if (known ? a_ssn->AddLight(light, kept->params) != nullptr : LightKit::AddToScene(a_ssn, light, 1.0f, false) != nullptr) {
 					gOptionsLook.store(true, std::memory_order_relaxed);  // the sheathed net and the switches see it too
 					if (logged < 5) {
 						++logged;
