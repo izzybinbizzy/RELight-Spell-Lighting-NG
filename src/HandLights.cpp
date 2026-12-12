@@ -25,6 +25,7 @@
 #include "NatureKind.h"
 #include "Plugin.h"
 #include "StrangeRunes.h"
+#include "VibrantLights.h"
 
 #include <unordered_set>
 
@@ -398,9 +399,22 @@ namespace Plugin
 		ApplyHandLights(true);
 	}
 
+	// our Vibrant Weapons EAE option is installed and lit (its switch, and Weapon lights): then the art is ours and theirs goes dark
+	bool VibrantOursLit()
+	{
+		const auto& opts = Options();
+		for (std::size_t i = 0; i < opts.size(); ++i) {
+			if (opts[i].id == "Weapons - Vibrant Weapons EAE") {
+				return OptionLit(i);
+			}
+		}
+		return false;
+	}
+
 	void FindStrangeRunes()
 	{
 		SKSE::log::info("Strange Runes: {} hand rune light(s) found", StrangeRunes::Find());
+		SKSE::log::info("Vibrant Weapons EAE - Enchantment Lights: {} light record(s) found", VibrantLights::Find());
 	}
 
 	void ApplyHandLights(bool a_log)
@@ -411,6 +425,8 @@ namespace Plugin
 		std::size_t lit = 0, given = 0;
 		// the runes' own light: back with the Strange Runes switch on, or with every light of ours off
 		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
+		// Vibrant Weapons EAE - Enchantment Lights' own lights: dark while our Vibrant Weapons EAE option lights that art, back otherwise
+		VibrantLights::Apply(!VibrantOursLit() || AllLightsOff());
 		ApplyEnbShaderLights();  // ENB Lights For Effect Shaders' light on FEC's bodies: back with its switch on, or with all ours off
 		{
 			// first the records' write lock, then the hand lights' own: the cast hook takes them in that order too

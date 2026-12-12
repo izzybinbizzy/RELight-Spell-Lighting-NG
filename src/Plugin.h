@@ -302,6 +302,7 @@ namespace Plugin
 	void               ApplyEnbShaderLights();                    // its light on our shaders: back with its switch on, else off (main thread)
 	void               TakeEnbShaderLights();                     // once, before a game loads: the body shaders we light that it lit
 	void               FindStrangeRunes();                        // data load, before the hand lights (HandLights.cpp)
+	[[nodiscard]] bool VibrantOursLit();                          // our Vibrant Weapons EAE option installed and lit (HandLights.cpp)
 	[[nodiscard]] bool WeaponLightsOn();
 	void               SetWeaponLightsOn(bool a_on);
 	[[nodiscard]] bool EnchantedWeaponsOn();
