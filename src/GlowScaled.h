@@ -52,6 +52,7 @@ namespace Glow
 		static constexpr int   kCooldownFrames = 180;
 		static constexpr float kDither = 0.005f;     // half a percent, at frame rate: far below what the eye sees
 		static constexpr float kMoving = 0.0005f;    // a read moved by more than this counts toward a drift
+		static constexpr float kCreep = 0.01f;       // a run of smaller steady steps that lost (or gained) this much in all is a drift too
 		static constexpr int   kCollapseFrames = 3;  // a drift this long that already lost all but kCollapse of the value is held
 		static constexpr float kCollapse = 1e-6f;
 		static constexpr int   kQuietReads = 8;  // held, this many reads of only our own write: the loop is over
@@ -63,10 +64,10 @@ namespace Glow
 			} else if (a_current != written) {
 				quiet = 0;
 				NewRead(a_current);
-			} else if (watch == Watch::kFrozen && ++quiet >= kQuietReads) {
+			} else if (watch != Watch::kFollow && ++quiet >= kQuietReads) {
 				// a loop writes every frame: reads that only give our own write back mean it ended, and the value read last is the
-				// owner's (one steady write is all an owner may give)
-				Leave(follow);
+				// owner's (one steady write is all an owner may give); a probe keeps the base it followed, a hold the last value read
+				Leave(watch == Watch::kFrozen ? follow : base);
 			}
 			const float dither = watch == Watch::kFollow ? 1.0f : 1.0f + kDither * sign;
 			const float v = base * a_factor * dither;
@@ -120,22 +121,25 @@ namespace Glow
 					const float ratio = base != 0.0f ? a_current / base : 1.0f;
 					// a weak loop moves the value by well under a percent a read (two scalers at 0.999: 0.2 %) and still drains it
 					const bool moving = std::abs(ratio - 1.0f) > kMoving;
-					// a loop's ratio is the same to the last digit frame after frame; a smooth animation's creeps
-					const bool steady = moving && std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio);
+					// a loop's ratio is the same to the last digit frame after frame; a smooth animation's creeps. A step too small to
+					// count as moving (two scalers at 0.9998) still runs, and its run is judged by what it lost in all
+					const bool changed = ratio != 1.0f;
+					const bool steady = changed && std::abs(ratio - lastRatio) < 0.002f * std::abs(lastRatio);
 					if (!steady || drift == 0) {
 						driftFrom = base;
 					}
-					drift = steady ? drift + 1 : (moving ? 1 : 0);
+					drift = steady ? drift + 1 : (changed ? 1 : 0);
 					lastRatio = ratio;
 					base = a_current;
-					// a loop so strong it would wear the value down to nothing before the probe could vote (six decades lost in a few
-					// reads) is held at once at its base from before the drift; the owner turning the light off still lets it go
 					const float left = driftFrom != 0.0f ? std::abs(a_current / driftFrom) : 1.0f;
-					if (drift >= kCollapseFrames && cooldown == 0 && (left < kCollapse || left > 1.0f / kCollapse)) {
+					// a loop so strong it would wear the value down to nothing before the probe could vote (six decades lost in a few
+					// reads) is held at once at its base from before the drift, cooldown or not: no owner's animation loses six
+					// decades without writing a zero, and a hold the owner did write is let go by the frozen vote
+					if (drift >= kCollapseFrames && (left < kCollapse || left > 1.0f / kCollapse)) {
 						Enter(Watch::kProbe);
 						Enter(Watch::kFrozen);
 						base = driftFrom;
-					} else if (drift >= kDriftFrames && cooldown == 0) {
+					} else if (drift >= kDriftFrames && cooldown == 0 && (moving || std::abs(left - 1.0f) > kCreep)) {
 						Enter(Watch::kProbe);
 					}
 					break;
