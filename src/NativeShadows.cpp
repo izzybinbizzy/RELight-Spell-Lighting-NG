@@ -15,10 +15,11 @@
 #include "HandMerge.h"
 
 #include <algorithm>
-#include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <utility>
+#include <vector>
 
 namespace Plugin
 {
@@ -244,16 +245,18 @@ namespace Plugin
 			return;
 		}
 		const auto her = body->world.translate;
-		// the plain lights of RE::Light's that light her most, strongest first, each held by its own reference from inside the scene's lock
-		// (a retiring explosion cannot free one before it is judged); their kinds are asked after the walk, outside the lock (the owner
-		// lookup walks the light's parents), and the strongest of a ticked kind wins
-		constexpr std::size_t kLook = 8;
+		// every plain light of RE::Light's that lights her at all, each held by its own reference from inside the scene's lock (a retiring
+		// explosion cannot free one before it is judged); their kinds are asked after the walk, outside the lock (the owner lookup walks
+		// the light's parents), strongest first, and the strongest of a ticked kind wins however many stronger lights of other kinds there
+		// are. The list keeps its room between updates (main thread only), so a busy scene allocates once; its references are let go at
+		// the next update's clear, so a light leaving the scene is held one player update at most (a NiLight, never a scene entry)
 		struct Seen
 		{
 			RE::NiPointer<RE::NiPointLight> light;
 			float                           score{ 0.0f };
 		};
-		std::array<Seen, kLook> top{};
+		static std::vector<Seen> seen;
+		seen.clear();
 		{
 			auto&                     rt = scene->GetRuntimeData();
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
@@ -262,23 +265,18 @@ namespace Plugin
 				if (!light || !IsReLightLight(light) || NativeShadowHolds(light) || (light == gRefused && gUpdate - gRefusedAt < kRefusedWait)) {
 					continue;
 				}
-				const float score = Score(light, her);
-				if (score <= top.back().score) {
-					continue;
+				if (const float score = Score(light, her); score > 0.0f) {
+					seen.push_back({ RE::NiPointer<RE::NiPointLight>(light), score });
 				}
-				auto at = top.end() - 1;
-				for (; at != top.begin() && (at - 1)->score < score; --at) {
-					*at = std::move(*(at - 1));
-				}
-				*at = { RE::NiPointer<RE::NiPointLight>(light), score };
 			}
 		}
+		std::ranges::sort(seen, std::ranges::greater{}, &Seen::score);
 		RE::NiPointLight* best = nullptr;
 		float             bestScore = 0.0f;
-		for (const auto& seen : top) {
-			if (seen.light && (a_kindOf(seen.light.get()) & kinds) != 0) {
-				best = seen.light.get();
-				bestScore = seen.score;
+		for (const auto& one : seen) {
+			if ((a_kindOf(one.light.get()) & kinds) != 0) {
+				best = one.light.get();
+				bestScore = one.score;
 				break;
 			}
 		}
