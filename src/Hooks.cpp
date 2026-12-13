@@ -391,17 +391,23 @@ namespace
 		const RE::FormID budgetCaster = nearby && a_ref && a_ref->As<RE::Actor>() && !a_ref->IsPlayerRef() ? a_ref->GetFormID() : 0;
 		// our hand lights are made with the game's own function and never reach RE::Light, which would switch off
 		// a casting light it has no config for (an in-memory record can have none)
+		// the records' lock before the hand lookup, held through the record's read: a menu change writes the hand table and the
+		// records under it, so one cast takes its hand and its record from the same change (taken in the writer's order: this lock,
+		// then the hand table's own)
+		std::shared_lock    writing{ Plugin::RecordsWriting() };
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
-		RE::NiPointLight*   made = nullptr;
-		Plugin::Dressed     dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
+		if (!hand) {
+			writing.unlock();
+		}
+		RE::NiPointLight* made = nullptr;
+		Plugin::Dressed   dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
 		if (hand) {
 			// her shadow: on Community Shaders her cast is made from the record's shadow twin, so the game adds her casting light as a
 			// shadow light and Community Shaders' own shadow system casts it (every other caster wears the plain record); elsewhere a
 			// light of our own carries her hand lights (HandMerge.h, the player update). The record is read at the cast: a change of the
 			// switch takes hold at her next cast
-			// the record is read whole: a menu change writes the records under this lock, held alone (ApplyHandLights)
-			std::shared_lock writing{ Plugin::RecordsWriting() };
-			auto*            record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
+			// the record is read whole under the lock taken above (ApplyHandLights writes under it, held alone)
+			auto* record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
 			made = netimmerse_cast<RE::NiPointLight*>(record->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
 			writing.unlock();
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields

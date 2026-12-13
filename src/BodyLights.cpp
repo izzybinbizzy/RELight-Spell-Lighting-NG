@@ -304,6 +304,11 @@ namespace Plugin
 				RE::NiPointLight* light = nullptr;
 				const bool        shadow = ShadowFor(hers, *body);
 				auto*             bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
+				// a scene that refuses a shadow light (its shadow lights all taken) still takes the plain one: the glow stays lit. The
+				// entry keeps the mode asked for, so it is not made again every update; a rebuilt node asks for the shadow again
+				if (!bs && shadow) {
+					bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, false);
+				}
 				if (!bs) {
 					if (failed != gFailed.end()) {
 						failed->retryAt = gUpdate + kRetryUpdates;
