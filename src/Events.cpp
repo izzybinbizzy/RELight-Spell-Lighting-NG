@@ -23,7 +23,6 @@ namespace Plugin
 			DropSheathedGlow();  // made again by its next pass
 			RenewGroundLights();
 			HandMerge::Drop();     // her shadow carriers too: the next player update hangs new ones
-			DropNativeShadow();    // and the light cast natively: the next player update chooses again
 			DropBurningBanners();  // a banner lights again at its next stage
 		}
 
@@ -34,6 +33,8 @@ namespace Plugin
 			{
 				LightKit::Guarded("loading screen event", [a_event]() {
 					if (a_event && !a_event->opening && std::string_view(a_event->menuName.c_str()) == RE::LoadingMenu::MENU_NAME) {
+						// the light cast natively is forgotten by the very next player update, ahead of any task queued here
+						NoteLoadingScreen();
 						if (auto* tasks = SKSE::GetTaskInterface()) {
 							tasks->AddTask([]() { LightKit::Guarded("loading screen ended", []() { AfterLoadingScreen(); }); });
 						}

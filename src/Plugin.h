@@ -490,7 +490,8 @@ namespace Plugin
 	// RE::Light's own three kinds on Community Shaders (NativeShadows.cpp, his checklist 1284): the one of a ticked kind that lights her
 	// most is added again as a shadow light; main thread, each player update. A_kindOf: HandMerge's kind of a light
 	void               PlaceNativeShadow(bool a_on, std::uint32_t a_kinds, std::uint32_t (*a_kindOf)(RE::NiPointLight*));
-	void               DropNativeShadow();                                      // a load or a loading screen: nothing given back
+	void               DropNativeShadow();                                      // a load: nothing given back
+	void               NoteLoadingScreen() noexcept;                            // a loading screen ended (any thread): forgotten next update
 	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
 	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights

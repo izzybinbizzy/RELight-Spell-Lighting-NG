@@ -15,6 +15,8 @@
 #include "HandMerge.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstdint>
 #include <utility>
 
@@ -37,11 +39,26 @@ namespace Plugin
 			std::uint8_t                             unk060{ 0 };  // what RE::Light wrote on its entry (1 candle, 2 chandelier)
 			Step                                     step{ Step::kNone };
 			std::uint32_t                            since{ 0 };  // the update it reached its step
+			std::uint32_t                            tries{ 0 };  // plain put-backs the scene refused so far
 		};
 
 		Native        gCast;     // the light cast now, or on its way there
 		Native        gLeaving;  // the light it took over from, on its way back to plain
 		std::uint32_t gUpdate{ 0 };
+
+		// a loading screen ended (the sink notes it on its own thread): the next update forgets every move in flight before anything else,
+		// so no light of the old scene is ever added back to the new one
+		std::atomic<std::uint32_t> gLoadsSeen{ 0 };
+		std::uint32_t              gLoadsDone{ 0 };
+
+		// the light the scene last refused as a shadow light, by address only (never read): passed over for kRefusedWait updates, so a
+		// full shadow list never takes the same light off the scene again and again
+		const RE::NiLight*      gRefused{ nullptr };
+		std::uint32_t           gRefusedAt{ 0 };
+		constexpr std::uint32_t kRefusedWait = 300;
+		// a plain put-back the scene refused is asked again each update, this many times, before the light is left to RE::Light's own
+		// re-add at its next cell change
+		constexpr std::uint32_t kPlainTries = 30;
 
 		// a cast light keeps its shadow at least this long before another takes over, so two lights of one strength never trade the
 		// shadow every update; another takes over only when it lights her clearly more (the margin of HandMerge's spell pick)
@@ -53,7 +70,8 @@ namespace Plugin
 			kOut,
 			kPlain,
 			kShadow,
-			kQueued
+			kQueued,
+			kLeaving  // still in the scene's removal queue: its entry goes at the scene's next pass
 		};
 
 		// where the scene holds a light, read under the scene's light lock (other threads queue adds; the scene moves them under it); for a
@@ -64,6 +82,10 @@ namespace Plugin
 			const auto                is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
 			auto&                     rt = a_scene->GetRuntimeData();
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
+			// a removal not yet carried out leaves the old entry in a list: it is neither a light someone put back nor one to add again
+			if (std::ranges::any_of(rt.lightQueueRemove, is)) {
+				return Where::kLeaving;
+			}
 			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
 				if (a_read) {
 					const auto* entry = it->get();
@@ -120,8 +142,12 @@ namespace Plugin
 			if (a_n.since == gUpdate) {
 				return;
 			}
-			auto* light = a_n.light.get();
-			if (!light || !light->parent || Find(a_scene, light) != Where::kOut) {
+			auto*      light = a_n.light.get();
+			const auto where = light && light->parent ? Find(a_scene, light) : Where::kOut;
+			if (where == Where::kLeaving) {
+				return;  // its removal is not carried out yet: added on a later update
+			}
+			if (!light || !light->parent || where != Where::kOut) {
 				a_n = {};
 				return;
 			}
@@ -134,18 +160,21 @@ namespace Plugin
 			}
 			auto* entry = a_scene->AddLight(light, params);
 			// the scene refused the shadow light (no room left among the shadow lights): RE::Light's own registration again, so the light
-			// still lights; it is not tried again until another light takes the cast
+			// still lights, and the light is passed over a while (gRefused) before it is asked for again
 			if (!entry && toShadow) {
-				if (auto* plain = a_scene->AddLight(light, a_n.plain)) {
-					plain->unk060 = a_n.unk060;
-				}
-				a_n = {};
+				gRefused = light;
+				gRefusedAt = gUpdate;
+				a_n.step = Step::kToPlain;
+				entry = a_scene->AddLight(light, a_n.plain);
+			}
+			// a plain put-back the scene refused: asked again on the next updates, so a light still on its node is never left dark by us
+			if (!entry && a_n.step == Step::kToPlain && ++a_n.tries < kPlainTries) {
 				return;
 			}
 			if (entry) {
 				entry->unk060 = a_n.unk060;
 			}
-			if (toShadow && entry) {
+			if (a_n.step == Step::kToShadow && entry) {
 				a_n.step = Step::kShadow;
 				a_n.since = gUpdate;
 			} else {
@@ -188,6 +217,10 @@ namespace Plugin
 		if (!scene) {
 			return;
 		}
+		if (const auto loads = gLoadsSeen.load(std::memory_order_acquire); loads != gLoadsDone) {
+			gLoadsDone = loads;
+			DropNativeShadow();
+		}
 		++gUpdate;
 		if (gLeaving.step == Step::kToPlain || gLeaving.step == Step::kToShadow) {
 			PutBack(scene, gLeaving);
@@ -211,31 +244,48 @@ namespace Plugin
 			return;
 		}
 		const auto her = body->world.translate;
-		// the plain light of RE::Light's that lights her most; its kind is asked after the walk, outside the scene's lock (the owner lookup
-		// walks the light's parents)
-		RE::NiPointLight* best = nullptr;
-		float             bestScore = 0.0f;
+		// the plain lights of RE::Light's that light her most, strongest first, each held by its own reference from inside the scene's lock
+		// (a retiring explosion cannot free one before it is judged); their kinds are asked after the walk, outside the lock (the owner
+		// lookup walks the light's parents), and the strongest of a ticked kind wins
+		constexpr std::size_t kLook = 8;
+		struct Seen
+		{
+			RE::NiPointer<RE::NiPointLight> light;
+			float                           score{ 0.0f };
+		};
+		std::array<Seen, kLook> top{};
 		{
 			auto&                     rt = scene->GetRuntimeData();
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			for (const auto& bs : rt.activeLights) {
 				auto* light = bs ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr;
-				if (!light || !IsReLightLight(light) || NativeShadowHolds(light)) {
+				if (!light || !IsReLightLight(light) || NativeShadowHolds(light) || (light == gRefused && gUpdate - gRefusedAt < kRefusedWait)) {
 					continue;
 				}
-				if (const float score = Score(light, her); score > bestScore) {
-					best = light;
-					bestScore = score;
+				const float score = Score(light, her);
+				if (score <= top.back().score) {
+					continue;
 				}
+				auto at = top.end() - 1;
+				for (; at != top.begin() && (at - 1)->score < score; --at) {
+					*at = std::move(*(at - 1));
+				}
+				*at = { RE::NiPointer<RE::NiPointLight>(light), score };
 			}
 		}
-		// the strongest of another kind gives no shadow of ours and hides none: the next strongest of a ticked kind is looked for again
-		// on the next update
-		if (best && (a_kindOf(best) & kinds) == 0) {
-			best = nullptr;
+		RE::NiPointLight* best = nullptr;
+		float             bestScore = 0.0f;
+		for (const auto& seen : top) {
+			if (seen.light && (a_kindOf(seen.light.get()) & kinds) != 0) {
+				best = seen.light.get();
+				bestScore = seen.score;
+				break;
+			}
 		}
+		// the cast light's own kind switched off (the Shadows page changed): back to plain at once
+		const bool  castKindOn = gCast.step != Step::kShadow || (a_kindOf(gCast.light.get()) & kinds) != 0;
 		const float castScore = gCast.step == Step::kShadow ? Score(gCast.light.get(), her) : 0.0f;
-		if (gCast.step == Step::kShadow && castScore <= 0.0f) {
+		if (gCast.step == Step::kShadow && (castScore <= 0.0f || !castKindOn)) {
 			LetGo(scene);
 			return;
 		}
@@ -254,6 +304,8 @@ namespace Plugin
 		gCast = std::move(next);
 		TakeOffNow(scene, gCast, Step::kToShadow);
 	}
+
+	void NoteLoadingScreen() noexcept { gLoadsSeen.fetch_add(1, std::memory_order_release); }
 
 	void DropNativeShadow()
 	{

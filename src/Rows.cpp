@@ -462,10 +462,23 @@ namespace Plugin
 				Dress(light, recipe->second.color, 0.0f, 1.0f, isl);  // dark until UpdateRows lays it out
 				light->local.translate = {};
 				light->local.scale = 1.0f;
-				if (auto* bs = LightKit::Hang(node, light, a_scene, 2.0f, true, rowShadow && i == n / 2)) {
-					if (rowShadow && i == n / 2) {
-						live.shadowAt = live.lights.size();
+				const bool shadowHere = rowShadow && i == n / 2;
+				auto*      bs = LightKit::Hang(node, light, a_scene, 2.0f, true, shadowHere);
+				// the scene refused the shadow light (its shadow room is full): a plain light takes the same spot, so the row keeps its
+				// middle; the shadow is asked for again once shadowTryAt comes (below)
+				if (!bs && shadowHere) {
+					if (auto* plain = LightKit::CloneLight()) {
+						plain->name = kRowName;
+						plain->fadeAmount = kMovingLightMark;
+						Dress(plain, recipe->second.color, 0.0f, 1.0f, isl);
+						plain->local.translate = {};
+						plain->local.scale = 1.0f;
+						bs = LightKit::Hang(node, plain, a_scene, 2.0f, true, false);
 					}
+				} else if (bs && shadowHere) {
+					live.shadowAt = live.lights.size();
+				}
+				if (bs) {
 					live.lights.emplace_back(bs);
 				}
 			}
@@ -694,8 +707,16 @@ namespace Plugin
 			                    RowShadowWanted(a_live.ref.get()) != (a_live.shadowAt < a_live.lights.size());
 			const bool off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
 			                 SpellRowOff(a_live.ref.get(), fired.staff) || remake;
+			// a row hung again only for its shadow goes to the front of the line, so the slots it gives back come straight back to it this
+			// same pass, never to an older row waiting for room
 			if (off && !gone) {
-				gParked.push_back({ a_live.ref, fired });
+				const bool onlyRemake = remake && RowsOn() && (a_live.recipe->option == kNone || OptionLit(a_live.recipe->option)) &&
+				                        !SpellRowOff(a_live.ref.get(), fired.staff);
+				if (onlyRemake) {
+					gParked.insert(gParked.begin(), { a_live.ref, fired });
+				} else {
+					gParked.push_back({ a_live.ref, fired });
+				}
 			}
 			return off;
 		});

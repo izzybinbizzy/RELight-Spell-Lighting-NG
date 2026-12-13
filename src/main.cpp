@@ -236,15 +236,16 @@ namespace
 				SKSE::log::warn("the save did not load: this game's lights are made again");
 				Plugin::RenewAfterFailedLoad();
 			}
+			// a failed load keeps the game that was running, and its lights' registrations with it; a game that loaded forgets them first,
+			// before any step below that could stop the rest
+			if (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->data) {
+				Plugin::ForgetWeaponRegistrations();
+			}
 			// a save holds the Burn'em Banners global as it was when it was made: the menu's switch wins (Illuminated's ApplyGlobals)
 			Plugin::SyncBurnEmGlobal();
 			Plugin::ApplyWards("a save loaded");  // a ward mod that resets art at load may have put it back
 			Plugin::RefindHandLights();           // Dynamic Wards 2.0's ranked hand art, set at data load in whichever order
-			// a failed load keeps the game that was running, and its lights' registrations with it
-			if (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->data) {
-				Plugin::ForgetWeaponRegistrations();
-			}
-			Plugin::WatchWeaponLights();  // a loaded game is a cell change of hers
+			Plugin::WatchWeaponLights();          // a loaded game is a cell change of hers
 			Plugin::NoteOptionsLook();
 			Plugin::NoteSweep(Plugin::SweepWhy::kGameLoad);
 			break;
