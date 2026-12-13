@@ -550,7 +550,9 @@ namespace Plugin
 					const auto bar = section.find('|');
 					// a bracket inside the header is no name the menu would give, so such a line opens no preset
 					const bool clean = section.find_first_of("[]") == std::string_view::npos;
-					inPreset = whole && clean && bar != std::string_view::npos && bar + 1 < section.size();
+					// a name of only spaces is no name the menu would save (it trims them away and refuses an empty one)
+					const bool named = bar != std::string_view::npos && section.substr(bar + 1).find_first_not_of(" \t\r\f\v") != std::string_view::npos;
+					inPreset = whole && clean && named;
 					if (inPreset) {
 						gPresets.push_back({ std::string(section.substr(0, bar)), std::string(section.substr(bar + 1)), {} });
 					}

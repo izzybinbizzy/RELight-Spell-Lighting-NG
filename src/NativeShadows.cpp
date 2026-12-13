@@ -248,8 +248,8 @@ namespace Plugin
 		// every plain light of RE::Light's that lights her at all, each held by its own reference from inside the scene's lock (a retiring
 		// explosion cannot free one before it is judged); their kinds are asked after the walk, outside the lock (the owner lookup walks
 		// the light's parents), strongest first, and the strongest of a ticked kind wins however many stronger lights of other kinds there
-		// are. The list keeps its room between updates (main thread only), so a busy scene allocates once; its references are let go at
-		// the next update's clear, so a light leaving the scene is held one player update at most (a NiLight, never a scene entry)
+		// are. The list keeps its room between updates (main thread only), so a busy scene allocates once; its references are let go as
+		// soon as the choice is made
 		struct Seen
 		{
 			RE::NiPointer<RE::NiPointLight> light;
@@ -280,6 +280,9 @@ namespace Plugin
 				break;
 			}
 		}
+		// the winner held by its own reference, the rest let go now: no light that left the scene is kept past this look
+		const RE::NiPointer<RE::NiPointLight> bestHeld(best);
+		seen.clear();
 		// the cast light's own kind switched off (the Shadows page changed): back to plain at once
 		const bool  castKindOn = gCast.step != Step::kShadow || (a_kindOf(gCast.light.get()) & kinds) != 0;
 		const float castScore = gCast.step == Step::kShadow ? Score(gCast.light.get(), her) : 0.0f;
