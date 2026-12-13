@@ -487,6 +487,12 @@ namespace Plugin
 	// the hand records and their twins are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
 	// one and the game makes its light, so no cast reads a record half written. Taken before the hand lights' own lock, never inside it
 	[[nodiscard]] std::shared_mutex& RecordsWriting();
+	// RE::Light's own three kinds on Community Shaders (NativeShadows.cpp, his checklist 1284): the one of a ticked kind that lights her
+	// most is added again as a shadow light; main thread, each player update. A_kindOf: HandMerge's kind of a light
+	void               PlaceNativeShadow(bool a_on, std::uint32_t a_kinds, std::uint32_t (*a_kindOf)(RE::NiPointLight*));
+	void               DropNativeShadow();                                      // a load or a loading screen: nothing given back
+	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
+	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);

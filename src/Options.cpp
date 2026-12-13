@@ -512,7 +512,8 @@ namespace Plugin
 			});
 			static std::uint32_t logged = 0;
 			for (auto* light : mine) {
-				if (!light->parent) {
+				// a light on its way to or from its native shadow (NativeShadows.cpp) is out of the scene for one update on purpose
+				if (!light->parent || NativeShadowHolds(light)) {
 					continue;
 				}
 				const std::uint32_t                      config = light->GetLightRuntimeData().unk138;

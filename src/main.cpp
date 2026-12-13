@@ -168,6 +168,7 @@ namespace
 		Plugin::DropRows();
 		Plugin::DropWaitingLoads();
 		HandMerge::Drop();
+		Plugin::DropNativeShadow();
 		Fade::OnGameLoading();
 	}
 

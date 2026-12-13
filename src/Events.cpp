@@ -23,6 +23,7 @@ namespace Plugin
 			DropSheathedGlow();  // made again by its next pass
 			RenewGroundLights();
 			HandMerge::Drop();     // her shadow carriers too: the next player update hangs new ones
+			DropNativeShadow();    // and the light cast natively: the next player update chooses again
 			DropBurningBanners();  // a banner lights again at its next stage
 		}
 
