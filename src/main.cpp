@@ -48,6 +48,7 @@
 //   DevBench.cpp    inspect kind=relight and the tool relight.control, when DevBench is loaded (optional; Illuminated's way);
 //                   DevBenchGlue.h and DevBenchAPI.* are the shared copies (master: Tools\Shared Plugin Code)
 
+#include "EngineFixesCheck.h"
 #include "BeamRow.h"
 #include "Fade.h"
 #include "EffectElements.h"
@@ -190,6 +191,7 @@ namespace
 		}
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("RELight - Spell Lighting NG");
 			Fade::OnPluginLoad();       // the fading module: logs whether powerofthree's Tweaks (required) keeps the editor IDs
 			Plugin::OfferToDevBench();  // inspect kind=relight and relight.control, when DevBench is loaded (optional)
 			Fade::OnPostLoad();
