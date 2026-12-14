@@ -213,11 +213,20 @@ namespace Plugin
 
 		// a switch's sliders behind a Settings button on its line, the way RE::Light's menu opens a row's settings; the caller's PushID
 		// keeps each switch's popup apart
+		// the test window's ask (DevBench relight.control settingspopup): open the popup of the n-th Settings button drawn, once
+		std::atomic_int gTestPopup{ -1 };
+		int             gButtonsSeen = 0;
+
 		template <class F>
 		void SettingsButton(F&& a_sliders)
 		{
 			ImGuiMCP::SameLine(0.0f, 24.0f);
-			if (ImGuiMCP::SmallButton(T("Settings"))) {
+			const int  wanted = gTestPopup.load();
+			const bool asked = wanted >= 0 && gButtonsSeen++ == wanted;
+			if (ImGuiMCP::SmallButton(T("Settings")) || asked) {
+				if (asked) {
+					gTestPopup = -1;
+				}
 				ImGuiMCP::OpenPopup("sliders");
 			}
 			MenuStyle::Tip(T("Opens this option's brightness settings."));
@@ -1088,6 +1097,7 @@ namespace Plugin
 		void __stdcall DrawTestWindow()
 		{
 			const auto page = gTestPage.load();
+			gButtonsSeen = 0;
 			ImGuiMCP::SetNextWindowPos(ImGuiMCP::ImVec2(40.0f, 20.0f), ImGuiMCP::ImGuiCond_Always);
 			ImGuiMCP::SetNextWindowSize(ImGuiMCP::ImVec2(820.0f, 1040.0f), ImGuiMCP::ImGuiCond_Always);
 			if (ImGuiMCP::Begin("RELight (test)", nullptr, ImGuiMCP::ImGuiWindowFlags_NoCollapse) && page >= 0 &&
@@ -1097,6 +1107,11 @@ namespace Plugin
 			}
 			ImGuiMCP::End();
 		}
+	}
+
+	void ShowTestPopup(int a_button)
+	{
+		gTestPopup = a_button < 0 ? -1 : a_button;
 	}
 
 	std::string ShowTestPage(int a_page)

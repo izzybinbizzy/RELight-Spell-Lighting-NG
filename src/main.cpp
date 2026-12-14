@@ -175,9 +175,11 @@ namespace
 	// with Illuminated installed too, RELight does not run and its message tells the player to remove one: the two light the same spells
 	std::atomic<bool> gBothLightingMods{ false };
 
+	// the Illuminated Core Framework keeps the file name Illuminated.dll: only a module without the Core's export is the Illuminated mod
 	[[nodiscard]] bool IlluminatedModLoaded()
 	{
-		return GetModuleHandleA("Illuminated.dll") != nullptr;
+		const auto module = GetModuleHandleA("Illuminated.dll");
+		return module && !GetProcAddress(module, "IlluminatedCore_RequestPluginAPI");
 	}
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
