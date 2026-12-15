@@ -277,7 +277,7 @@ namespace Plugin
 			for (const auto& [id, v] : gOtherStrengths) {
 				text << id << "=" << v << "\n";
 			}
-			const int cause = SettingsFile::Save(kPath, text.str(), gAbsent);
+			const int cause = SettingsFile::Save(kPath, text, gAbsent);
 			if (cause == EEXIST) {
 				gUnread = true;
 				SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);

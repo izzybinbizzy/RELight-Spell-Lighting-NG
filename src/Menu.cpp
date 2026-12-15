@@ -614,6 +614,10 @@ namespace Plugin
 					text << k << "=" << v << "\n";
 				}
 			}
+			if (!text) {
+				SKSE::log::warn("presets: not saved - there was not enough memory to write them out");  // a part is never saved as the whole
+				return;
+			}
 			auto* tasks = SKSE::GetTaskInterface();
 			if (!tasks) {
 				return;
