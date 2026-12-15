@@ -136,8 +136,10 @@ namespace Plugin
 	// the lights are written in Community Shaders' inverse square words (a flag and the cutoff in two words of a light - LightKit.h
 	// has how); off it they are drawn plain (LightKit::PlainOf) and those words are ambient color
 	[[nodiscard]] bool        InverseSquare();
-	[[nodiscard]] bool        LightLimitFix();   // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
-	[[nodiscard]] std::string LightingReport();  // the same as JSON, for DevBench
+	[[nodiscard]] bool        LightLimitFix();          // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
+	bool                      ReadShadowSystemAgain();  // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
+	[[nodiscard]] bool        ShadowSystem();           // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
+	[[nodiscard]] std::string LightingReport();         // the same as JSON, for DevBench
 	// his 384 (Illuminated's look): on Vanilla every light of ours a third brighter under the slider and its color stronger
 	[[nodiscard]] float       VanillaStrength();
 	[[nodiscard]] RE::NiColor VanillaLook(RE::NiColor a_color);
@@ -488,7 +490,7 @@ namespace Plugin
 	// one and the game makes its light, so no cast reads a record half written. Taken before the hand lights' own lock, never inside it
 	[[nodiscard]] std::shared_mutex& RecordsWriting();
 	// RE::Light's own three kinds on Community Shaders (NativeShadows.cpp, his checklist 1284): the one of a ticked kind that lights her
-	// most is added again as a shadow light; main thread, each player update. A_kindOf: HandMerge's kind of a light
+	// most is added again as a shadow light; main thread, each player update. a_kindOf: HandMerge's kind of a light
 	void               PlaceNativeShadow(bool a_on, std::uint32_t a_kinds, std::uint32_t (*a_kindOf)(RE::NiPointLight*));
 	void               DropNativeShadow();                                      // a load: nothing given back
 	void               NoteLoadingScreen() noexcept;                            // a loading screen ended (any thread): forgotten next update

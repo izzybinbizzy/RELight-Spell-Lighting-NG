@@ -101,7 +101,7 @@ namespace Plugin
 		// Shaders every glow on her while the Glows tick is on (Community Shaders' shadow system casts it; no carrier there)
 		[[nodiscard]] bool ShadowFor(bool a_hers, const Stream& a_body)
 		{
-			return a_hers && (LightLimitFix() ? !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows) : ShadowPatch() && a_body.key == "lightspellactorfx");
+			return a_hers && (ShadowSystem() ? !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows) : ShadowPatch() && a_body.key == "lightspellactorfx");
 		}
 
 		// past the cap a nearer glow takes the farthest one's place only when it is clearly nearer (3/4 of the distance), so two

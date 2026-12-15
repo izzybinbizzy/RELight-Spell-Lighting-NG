@@ -251,8 +251,8 @@ namespace
 		const bool                      off = Plugin::AllLightsOff();
 		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
-		if (Plugin::LightLimitFix()) {
-			// Community Shaders: its own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
+		if (Plugin::ShadowSystem()) {
+			// the shader mod's own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
 			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp); the carrier takes
 			// only a light that casts none of its own, judged by the scene's own list - a plain record's cast, one made before its twin, a
 			// refused registration - and casts it the one way the menu shows here (Dynamic)

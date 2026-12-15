@@ -67,7 +67,7 @@ namespace
 		const auto loadStarted = std::chrono::steady_clock::now();
 		// the advanced settings file's own values - read with the fading module's, in Fade::OnDataLoaded
 		Fade::Tuning::Register("General", "NearbyDistance", 2800.0f, 300.0f, 30000.0f,
-			"How far from you other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", Plugin::gNearby);
+			"How far from the player other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", Plugin::gNearby);
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLights", 1.0f, 0.0f, 1.0f,
 			"1 lets a hand light light the ground around it too without Community Shaders; 0 turns that off.", Plugin::gGroundLightsOn);
 		Fade::Tuning::Register("Vanilla and ENB", "VanillaColorStrength", 1.4f, 0.5f, 3.0f,
@@ -76,12 +76,12 @@ namespace
 			"Vanilla only: how bright every light is before the Brightness slider; 1 is as made.", Plugin::gVanillaStrength);
 		// read on every game so the one shipped file can carry it; only Skyrim VR uses it, as in Illuminated
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLightAtVRHand", 0.0f, 0.0f, 1.0f,
-			"Skyrim VR only: 1 hangs a hand's ground light at your VR hand, 0 at your body's hand.", Plugin::gGroundLightVRHand);
+			"Skyrim VR only: 1 hangs a hand's ground light at the VR hand, 0 at the body's hand.", Plugin::gGroundLightVRHand);
 		// the rows along streams, sprays and bolts (BeamRow.h, the same in both mods)
 		Fade::Tuning::Register("Streams and Rows", "RowSpacing", 70.0f, 20.0f, 400.0f,
 			"The most space between two lights in a stream's row, in game units; smaller gives more lights, closer together.", BeamRow::gTune.spacing);
 		Fade::Tuning::Register("Streams and Rows", "RowLightsWithoutShaders", 5.0f, 1.0f, 20.0f,
-			"How many lights a stream's row may have without Community Shaders; more can leave the ground lit only near your hands.", BeamRow::gTune.plainLights);
+			"How many lights a stream's row may have without Community Shaders; more can leave the ground lit only near the hands.", BeamRow::gTune.plainLights);
 		Fade::Tuning::Register("Streams and Rows", "RowStrengthVanilla", 1.1f, 0.1f, 3.0f,
 			"How bright a stream's row is on Vanilla, compared with Community Shaders.", BeamRow::gTune.vanilla);
 		Fade::Tuning::Register("Streams and Rows", "RowStrengthENB", 0.5f, 0.1f, 3.0f,
@@ -90,7 +90,7 @@ namespace
 			"How far the light of a lingering spell cloud (Ice Storm) reaches on Community Shaders, times its row's reach.", BeamRow::gTune.cloudReachShaders);
 		// VAE Reborn's swirls (his "add an option for vaer swirls ... to change it's brightness"; VaerSwirls.cpp)
 		Fade::Tuning::Register("Enchanted Weapons", "VAERebornEffects", 4.0f, 0.0f, 4.0f,
-			"How bright VAE Reborn's enchantment effects (the swirls on the blade) are: 1 is VAE Reborn's own, 4 this mod's brighter look, 0 hides them. "
+			"How bright VAE Reborn's enchantment effects (the swirls on the blade) are: 1 is VAE Reborn's own, 4 this mod's brighter look, 0 hides the swirls. "
 			"Needs the VAER Reborn switch on; a weapon already drawn changes when drawn again.",
 			Plugin::gVaeEffects);
 		// spells left on the ground (GroundElement.h, the same in both mods): one reach, then a strength and a reach per element
@@ -276,7 +276,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		return true;
 	}
 	// the spell-light hooks are installed at SKSE's post-load (OnMessage), after every plugin has loaded
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no light is made this session");
+		} catch (...) {
+		}
+	}
 	SKSE::log::info("RELight - Spell Lighting NG {} loaded on Skyrim {} ({}); waiting for the game's data", SKSE::GetPluginVersion().string("."), REL::Module::get().version().string("."),
 		REL::Module::IsVR() ? "VR build" : "SE / AE build");
 	return true;

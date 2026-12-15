@@ -18,6 +18,7 @@ namespace Plugin
 		// lit keeps drawing it. So each is let go on the main thread and the passes make it again (Dynamic Wards' way). A sink only queues this
 		void AfterLoadingScreen()
 		{
+			static_cast<void>(ReadShadowSystemAgain());
 			RenewHeldLights();
 			RenewBodyLights();
 			DropSheathedGlow();  // made again by its next pass

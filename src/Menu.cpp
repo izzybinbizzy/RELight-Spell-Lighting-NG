@@ -517,12 +517,15 @@ namespace Plugin
 		std::atomic_bool gPresetsUnread{ false };
 		// every such read held only a few letters that are not UTF-8: its presets are read
 		std::atomic_bool gPresetsDamaged{ false };
+		// the start's read found no file of the new name (a first preset, or only the old name's)
+		std::atomic_bool gPresetsAbsent{ false };
 
 		void ReadPresetsLocked()
 		{
 			gPresets.clear();
 			const auto from = Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath);
 			const auto file = SettingsFile::Whole(from);
+			gPresetsAbsent = from != kPresetsPath || file.state == SettingsFile::State::kAbsent;
 			// the 2.5-name file is never written: only the new one held unread, or a damaged one of either name (a new file saved from it
 			// would drop its damaged presets and be read in its place), keeps this session's presets from being saved
 			if (file.Unreadable() && (from == kPresetsPath || file.Damaged())) {
@@ -535,9 +538,9 @@ namespace Plugin
 			} else if (file.Unreadable()) {
 				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
 			}
-			std::istringstream in(file.text);
-			std::string        line;
-			bool               inPreset = false;  // under a valid header: an invalid one ends the preset before it too
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line;
+			bool        inPreset = false;  // under a valid header: an invalid one ends the preset before it too
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -570,9 +573,9 @@ namespace Plugin
 				const auto eq = t.find('=');
 				int        v = 0;
 				if (eq != std::string_view::npos && inPreset) {
-					const auto val = t.substr(eq + 1);
+					const auto val = Fade::SettingsText::Trim(t.substr(eq + 1));  // a line edited by hand may carry spaces
 					if (const auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), v); ec == std::errc{}) {
-						gPresets.back().values.emplace_back(std::string(t.substr(0, eq)), v);
+						gPresets.back().values.emplace_back(std::string(Fade::SettingsText::Trim(t.substr(0, eq))), v);
 					}
 				}
 			}
@@ -590,15 +593,12 @@ namespace Plugin
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(kPresetsPath).parent_path(), ec);
-			const std::string tmp = std::string(kPresetsPath) + ".tmp";
-			if (const int cause = SettingsFile::WriteText(tmp, a_all, true); cause != 0) {
+			const int cause = SettingsFile::Save(kPresetsPath, a_all, gPresetsAbsent);
+			if (cause == EEXIST) {
+				gPresetsUnread = true;
+				SKSE::log::warn("presets: {} was made after the game started and was never read - it is left as it is, no preset is saved this session", kPresetsPath);
+			} else if (cause != 0) {
 				SKSE::log::warn("presets: {} could not be written ({})", kPresetsPath, SettingsFile::Cause(cause));
-				std::filesystem::remove(tmp, ec);
-				return;
-			}
-			if (std::filesystem::rename(tmp, kPresetsPath, ec); ec) {
-				SKSE::log::warn("presets: {} could not be replaced ({})", kPresetsPath, ec.message());
-				std::filesystem::remove(tmp, ec);
 			}
 		}
 
@@ -1029,15 +1029,15 @@ namespace Plugin
 				SetHandAndStaffShadows(herShadows);
 				SaveSettings();
 			}
-			MenuStyle::Tip(LightLimitFix() ?
-							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them. On Community Shaders a change takes hold at the next cast or draw.") :
+			MenuStyle::Tip(ShadowSystem() ?
+							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them. A change takes hold at the next cast or draw.") :
 							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
 
 			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
 			const std::vector<const char*> styleTips{ T("A light in each hand: each hand casts its own shadow, and both move with the arms, as two lamps would."),
 				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
-			// on Community Shaders its own shadow system casts each hand's shadow: Dynamic only, the style cannot change it there
-			const bool csStyle = LightLimitFix();
+			// where the shader mod's own shadow system casts each hand's shadow: Dynamic only, the style cannot change it there
+			const bool csStyle = ShadowSystem();
 			int        handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
 			ImGuiMCP::BeginDisabled(!herShadows || csStyle);
 			ImGuiMCP::SetNextItemWidth(220.0f);

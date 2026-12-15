@@ -77,7 +77,7 @@ namespace Plugin
 		{
 			auto*      proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
 			const auto shooter = proj ? proj->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};
-			return LightLimitFix() && !AllLightsOff() && SpellShadowOn(SpellShadow::kStreams) && shooter && shooter->IsPlayerRef();
+			return ShadowSystem() && !AllLightsOff() && SpellShadowOn(SpellShadow::kStreams) && shooter && shooter->IsPlayerRef();
 		}
 		// a projectile parked while it flies, with the staff that fired it
 		struct Waiting
