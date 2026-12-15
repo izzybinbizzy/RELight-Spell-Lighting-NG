@@ -346,7 +346,9 @@ namespace Plugin
 			return;
 		}
 		{
-			std::lock_guard l{ gLock };
+			// it gives an effect its own light back, and a cast reads an effect's light record: the records' lock first, as ApplyHandLights
+			std::unique_lock writing{ RecordsWriting() };
+			std::lock_guard  l{ gLock };
 			byPath = FindTargets(false);
 			n = gTargets.size();
 		}

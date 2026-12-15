@@ -49,10 +49,12 @@ namespace Plugin
 		Native        gLeaving;  // the light it took over from, on its way back to plain
 		std::uint32_t gUpdate{ 0 };
 
-		// a loading screen ended (the sink notes it on its own thread): the next update forgets every move in flight before anything else,
-		// so no light of the old scene is ever added back to the new one
+		// a loading screen ended (the sink notes it on its own thread): the next update settles every move in flight before anything else
+		// (SettleAfterLoadingScreen), so no light of the old scene is ever added back to the new one
 		std::atomic<std::uint32_t> gLoadsSeen{ 0 };
 		std::uint32_t              gLoadsDone{ 0 };
+		// a save is loading over this game: nothing moves until it did (DropNativeShadow), did not (RestoreNativeShadow) or its screen closed
+		bool gLoading{ false };
 
 		// the lights the scene refused as shadow lights, by address only (never read), each with its update: passed over for kRefusedWait
 		// updates, so a full shadow list never takes the same lights off the scene again and again. The oldest gives its place
@@ -123,9 +125,14 @@ namespace Plugin
 			return std::ranges::any_of(rt.lightQueueAdd, is) ? Where::kQueued : Where::kOut;
 		}
 
-		// how much a light lights her: its fade times its reach squared over its distance squared (as HandMerge's spell pick), 0 out of
-		// reach or culled
-		[[nodiscard]] float Score(const RE::NiPointLight* a_light, const RE::NiPoint3& a_her)
+		// her body stands this far above the point her distance is measured to
+		constexpr float kHerHeight = 128.0f;
+		// the light cast now counts as reaching her this much farther than it does, so a flicker at the edge of its reach ends no shadow
+		constexpr float kCastStays = 1.5f;
+
+		// how much a light lights her: its fade times its reach squared over its distance squared (as HandMerge's spell pick), 0 where its
+		// drawn reach (times a_slack) ends before her, or culled
+		[[nodiscard]] float Score(RE::NiPointLight* a_light, const RE::NiPoint3& a_her, float a_slack = 1.0f)
 		{
 			if (!a_light || a_light->GetAppCulled()) {
 				return 0.0f;
@@ -134,7 +141,11 @@ namespace Plugin
 			const float     away = a_light->world.translate.GetSquaredDistance(a_her);
 			constexpr float kReach = HandMerge::Detail::kSpellReach;
 			constexpr float kNearest = HandMerge::Detail::kNearest;
-			if (rt.fade <= 0.0f || rt.radius.x <= 0.0f || away > kReach * kReach) {
+			if (rt.fade <= 0.0f || rt.radius.x <= 0.0f) {
+				return 0.0f;
+			}
+			const float reach = (std::min)(kReach, HandMerge::Detail::ReachOf(a_light) * a_slack + kHerHeight);
+			if (away > reach * reach) {
 				return 0.0f;
 			}
 			return rt.fade * rt.radius.x * rt.radius.x / (std::max)(away, kNearest * kNearest);
@@ -215,6 +226,36 @@ namespace Plugin
 			gLeaving = std::move(gCast);
 			gCast = {};
 		}
+
+		// a loading screen took every light out of the scene's lists: one that came through it with her (her weapon's, its node still in her
+		// world) goes back to plain unless the scene has it, one of the old scene is let go
+		void SettleAfterLoadingScreen(RE::ShadowSceneNode* a_scene, const RE::NiAVObject* a_body)
+		{
+			const auto top = [](const RE::NiAVObject* a_node) {
+				while (a_node && a_node->parent) {
+					a_node = a_node->parent;
+				}
+				return a_node;
+			};
+			for (auto* one : { &gCast, &gLeaving }) {
+				if (one->step == Step::kNone) {
+					continue;
+				}
+				if (!one->light || !one->light->parent || !a_body || top(one->light.get()) != top(a_body)) {
+					*one = {};
+					continue;
+				}
+				if (one->step == Step::kShadow) {
+					// a save that did not load leaves the scene's lists as they were
+					if (const auto where = Find(a_scene, one->light.get()); where != Where::kOut && where != Where::kPlain) {
+						continue;
+					}
+				}
+				one->step = Step::kToPlain;
+				one->since = gUpdate;
+				one->tries = 0;
+			}
+		}
 	}
 
 	bool NativeShadowHolds(const RE::NiLight* a_light) noexcept
@@ -233,11 +274,27 @@ namespace Plugin
 		if (!scene) {
 			return;
 		}
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		auto* body = player ? player->Get3D(false) : nullptr;
 		if (const auto loads = gLoadsSeen.load(std::memory_order_acquire); loads != gLoadsDone) {
 			gLoadsDone = loads;
-			DropNativeShadow();
+			gLoading = false;
+			SettleAfterLoadingScreen(scene, body);
+		}
+		if (gLoading) {
+			return;
 		}
 		++gUpdate;
+		const std::uint32_t kinds = a_kinds & (HandMerge::kExplosions | HandMerge::kGround | HandMerge::kEnchanted);
+		// read only while the carrier reads (HandMerge.h Carry): her hands out, or a fight - sheathed and out of combat nothing near her
+		// is read, and a light cast natively goes back to plain
+		const auto* state = player ? player->AsActorState() : nullptr;
+		const bool  armed = (state && state->GetWeaponState() != RE::WEAPON_STATE::kSheathed) || (player && player->IsInCombat());
+		const bool  on = a_on && kinds != 0 && a_kindOf && body && armed;
+		// on its way to a shadow it is no longer to have (her hands put away, its kind switched off): plain again instead
+		if (gCast.step == Step::kToShadow && (!on || (a_kindOf(gCast.light.get()) & kinds) == 0)) {
+			gCast.step = Step::kToPlain;
+		}
 		if (gLeaving.step == Step::kToPlain || gLeaving.step == Step::kToShadow) {
 			PutBack(scene, gLeaving);
 		}
@@ -248,14 +305,7 @@ namespace Plugin
 		if (gCast.step == Step::kShadow && (!gCast.light->parent || Find(scene, gCast.light.get()) == Where::kOut)) {
 			gCast = {};
 		}
-		const std::uint32_t kinds = a_kinds & (HandMerge::kExplosions | HandMerge::kGround | HandMerge::kEnchanted);
-		auto*               player = RE::PlayerCharacter::GetSingleton();
-		auto*               body = player ? player->Get3D(false) : nullptr;
-		// read only while the carrier reads (HandMerge.h Carry): her hands out, or a fight - sheathed and out of combat nothing near her
-		// is read, and a light cast natively goes back to plain
-		const auto* state = player ? player->AsActorState() : nullptr;
-		const bool  armed = (state && state->GetWeaponState() != RE::WEAPON_STATE::kSheathed) || (player && player->IsInCombat());
-		if (!a_on || kinds == 0 || !a_kindOf || !body || !armed) {
+		if (!on) {
 			LetGo(scene);
 			return;
 		}
@@ -286,37 +336,33 @@ namespace Plugin
 			}
 		}
 		std::ranges::sort(seen, std::ranges::greater{}, &Seen::score);
-		RE::NiPointLight* best = nullptr;
-		float             bestScore = 0.0f;
+		// the winner with RE::Light's registration read off its entry: one already on its way out of the scene is passed over for the next,
+		// so the light cast now never gives up its shadow for nothing
+		Native next;
+		float  bestScore = 0.0f;
 		for (const auto& one : seen) {
-			if ((a_kindOf(one.light.get()) & kinds) != 0) {
-				best = one.light.get();
+			if ((a_kindOf(one.light.get()) & kinds) != 0 && Find(scene, one.light.get(), &next) == Where::kPlain) {
+				next.light = one.light;
 				bestScore = one.score;
 				break;
 			}
 		}
 		// the winner held by its own reference, the rest let go now: no light that left the scene is kept past this look
-		const RE::NiPointer<RE::NiPointLight> bestHeld(best);
 		seen.clear();
 		// the cast light's own kind switched off (the Shadows page changed): back to plain at once
 		const bool  castKindOn = gCast.step != Step::kShadow || (a_kindOf(gCast.light.get()) & kinds) != 0;
-		const float castScore = gCast.step == Step::kShadow ? Score(gCast.light.get(), her) : 0.0f;
+		const float castScore = gCast.step == Step::kShadow ? Score(gCast.light.get(), her, kCastStays) : 0.0f;
 		if (gCast.step == Step::kShadow && (castScore <= 0.0f || !castKindOn)) {
 			LetGo(scene);
 			return;
 		}
-		if (!best || gCast.step == Step::kToShadow || gCast.step == Step::kToPlain || gLeaving.step != Step::kNone) {
+		if (!next.light || gCast.step == Step::kToShadow || gCast.step == Step::kToPlain || gLeaving.step != Step::kNone) {
 			return;
 		}
 		if (gCast.step == Step::kShadow && (gUpdate - gCast.since < kHold || bestScore <= castScore * kTakesOver)) {
 			return;
 		}
 		LetGo(scene);
-		Native next;
-		next.light.reset(best);
-		if (Find(scene, best, &next) != Where::kPlain) {
-			return;
-		}
 		gCast = std::move(next);
 		TakeOffNow(scene, gCast, Step::kToShadow);
 	}
@@ -325,20 +371,21 @@ namespace Plugin
 
 	void HoldNativeShadowForLoad()
 	{
-		// a save is loading over this game: a light cast now stays in the scene as it is, and one off the scene this update waits to see
-		// whether the load goes through (DropNativeShadow) or leaves this game standing (RestoreNativeShadow)
+		// a save is loading over this game: a light cast now stays in the scene and stays ours, and one off the scene this update waits,
+		// to see whether the load goes through (DropNativeShadow) or leaves this game standing (RestoreNativeShadow)
+		gLoading = true;
 		for (auto* one : { &gCast, &gLeaving }) {
-			if (one->step == Step::kToShadow || one->step == Step::kToPlain) {
+			if (one->step == Step::kToShadow) {
 				one->step = Step::kToPlain;
-			} else {
-				*one = {};
 			}
 		}
 	}
 
 	void RestoreNativeShadow()
 	{
-		// the save did not load: each light still off the scene goes back as RE::Light registered it, now or on the next updates
+		// the save did not load: each light still off the scene goes back as RE::Light registered it, now or on the next updates, and one
+		// cast now goes on as it was
+		gLoading = false;
 		auto* scene = LightKit::Scene();
 		if (!scene) {
 			return;
@@ -354,7 +401,9 @@ namespace Plugin
 
 	void DropNativeShadow()
 	{
-		// a load or a loading screen takes every light out of the scene's lists: nothing is given back, the next updates choose again
+		// a load, or a loading screen with the shadow system switched off, takes every light out of the scene's lists: nothing is given back,
+		// the next updates choose again
+		gLoading = false;
 		gCast = {};
 		gLeaving = {};
 	}
