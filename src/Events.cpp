@@ -18,7 +18,13 @@ namespace Plugin
 		// lit keeps drawing it. So each is let go on the main thread and the passes make it again (Dynamic Wards' way). A sink only queues this
 		void AfterLoadingScreen()
 		{
-			static_cast<void>(ReadShadowSystemAgain());
+			// its own guard: a failed look costs only the answer, never the lights made again below. Switched off, nothing takes the native
+			// shadow's update any more, and this loading screen has emptied the scene's lists, so what it held is let go here
+			LightKit::Guarded("shadow system look", []() {
+				if (ReadShadowSystemAgain()) {
+					DropNativeShadow();
+				}
+			});
 			RenewHeldLights();
 			RenewBodyLights();
 			DropSheathedGlow();  // made again by its next pass
@@ -214,6 +220,7 @@ namespace Plugin
 	// hands' pass, which waits for the game's next event, looks now (main thread)
 	void RenewAfterFailedLoad()
 	{
+		LightKit::Guarded("native shadow after a failed load", []() { RestoreNativeShadow(); });
 		AfterLoadingScreen();
 		Fade::WakeHands();
 	}

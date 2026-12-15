@@ -168,7 +168,7 @@ namespace
 		Plugin::DropRows();
 		Plugin::DropWaitingLoads();
 		HandMerge::Drop();
-		Plugin::DropNativeShadow();
+		Plugin::HoldNativeShadowForLoad();
 		Fade::OnGameLoading();
 	}
 
@@ -237,6 +237,7 @@ namespace
 			// a failed load keeps the game that was running, and its lights' registrations with it; a game that loaded forgets them first,
 			// before any step below that could stop the rest
 			if (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->data) {
+				Plugin::DropNativeShadow();
 				Plugin::ForgetWeaponRegistrations();
 			}
 			// a save holds the Burn'em Banners global as it was when it was made: the menu's switch wins (Illuminated's ApplyGlobals)

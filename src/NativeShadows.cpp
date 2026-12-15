@@ -15,7 +15,9 @@
 #include "HandMerge.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <utility>
@@ -52,11 +54,21 @@ namespace Plugin
 		std::atomic<std::uint32_t> gLoadsSeen{ 0 };
 		std::uint32_t              gLoadsDone{ 0 };
 
-		// the light the scene last refused as a shadow light, by address only (never read): passed over for kRefusedWait updates, so a
-		// full shadow list never takes the same light off the scene again and again
-		const RE::NiLight*      gRefused{ nullptr };
-		std::uint32_t           gRefusedAt{ 0 };
+		// the lights the scene refused as shadow lights, by address only (never read), each with its update: passed over for kRefusedWait
+		// updates, so a full shadow list never takes the same lights off the scene again and again. The oldest gives its place
 		constexpr std::uint32_t kRefusedWait = 300;
+		struct Refused
+		{
+			const RE::NiLight* light{ nullptr };
+			std::uint32_t      at{ 0 };
+		};
+		std::array<Refused, 8> gRefused{};
+		std::size_t            gRefusedNext{ 0 };
+
+		[[nodiscard]] bool RefusedLately(const RE::NiLight* a_light)
+		{
+			return std::ranges::any_of(gRefused, [a_light](const Refused& a_r) { return a_r.light == a_light && gUpdate - a_r.at < kRefusedWait; });
+		}
 		// a plain put-back the scene refused is asked again each update, this many times, before the light is left to RE::Light's own
 		// re-add at its next cell change
 		constexpr std::uint32_t kPlainTries = 30;
@@ -163,8 +175,8 @@ namespace Plugin
 			// the scene refused the shadow light (no room left among the shadow lights): RE::Light's own registration again, so the light
 			// still lights, and the light is passed over a while (gRefused) before it is asked for again
 			if (!entry && toShadow) {
-				gRefused = light;
-				gRefusedAt = gUpdate;
+				gRefused[gRefusedNext] = { light, gUpdate };
+				gRefusedNext = (gRefusedNext + 1) % gRefused.size();
 				a_n.step = Step::kToPlain;
 				entry = a_scene->AddLight(light, a_n.plain);
 			}
@@ -190,8 +202,11 @@ namespace Plugin
 				return;
 			}
 			if (gCast.step == Step::kToShadow) {
-				// still off the scene: its plain form comes back on the next update instead
+				// still off the scene: its plain form comes back on the next update instead, from here while the leaving slot is taken
 				gCast.step = Step::kToPlain;
+				if (gLeaving.step != Step::kNone) {
+					return;
+				}
 			} else if (gLeaving.step != Step::kNone) {
 				return;
 			} else if (gCast.step == Step::kShadow) {
@@ -262,7 +277,7 @@ namespace Plugin
 			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
 			for (const auto& bs : rt.activeLights) {
 				auto* light = bs ? netimmerse_cast<RE::NiPointLight*>(bs->light.get()) : nullptr;
-				if (!light || !IsReLightLight(light) || NativeShadowHolds(light) || (light == gRefused && gUpdate - gRefusedAt < kRefusedWait)) {
+				if (!light || !IsReLightLight(light) || NativeShadowHolds(light) || RefusedLately(light)) {
 					continue;
 				}
 				if (const float score = Score(light, her); score > 0.0f) {
@@ -307,6 +322,35 @@ namespace Plugin
 	}
 
 	void NoteLoadingScreen() noexcept { gLoadsSeen.fetch_add(1, std::memory_order_release); }
+
+	void HoldNativeShadowForLoad()
+	{
+		// a save is loading over this game: a light cast now stays in the scene as it is, and one off the scene this update waits to see
+		// whether the load goes through (DropNativeShadow) or leaves this game standing (RestoreNativeShadow)
+		for (auto* one : { &gCast, &gLeaving }) {
+			if (one->step == Step::kToShadow || one->step == Step::kToPlain) {
+				one->step = Step::kToPlain;
+			} else {
+				*one = {};
+			}
+		}
+	}
+
+	void RestoreNativeShadow()
+	{
+		// the save did not load: each light still off the scene goes back as RE::Light registered it, now or on the next updates
+		auto* scene = LightKit::Scene();
+		if (!scene) {
+			return;
+		}
+		gLoadsDone = gLoadsSeen.load(std::memory_order_acquire);
+		++gUpdate;
+		for (auto* one : { &gCast, &gLeaving }) {
+			if (one->step == Step::kToPlain) {
+				PutBack(scene, *one);
+			}
+		}
+	}
 
 	void DropNativeShadow()
 	{
