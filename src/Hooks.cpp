@@ -262,6 +262,9 @@ namespace
 			HandMerge::Carry(byShaders, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 			return;
 		}
+		if (Plugin::NativeShadowPending()) {
+			Plugin::PlaceNativeShadow(false, 0, nullptr);  // its system was switched off since: what it still holds goes back to plain
+		}
 		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 

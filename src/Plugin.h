@@ -136,10 +136,11 @@ namespace Plugin
 	// the lights are written in Community Shaders' inverse square words (a flag and the cutoff in two words of a light - LightKit.h
 	// has how); off it they are drawn plain (LightKit::PlainOf) and those words are ambient color
 	[[nodiscard]] bool        InverseSquare();
-	[[nodiscard]] bool        LightLimitFix();          // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
-	bool                      ReadShadowSystemAgain();  // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
-	[[nodiscard]] bool        ShadowSystem();           // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
-	[[nodiscard]] std::string LightingReport();         // the same as JSON, for DevBench
+	[[nodiscard]] bool        LightLimitFix();            // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
+	bool                      ReadShadowSystemAgain();    // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
+	[[nodiscard]] bool        ShadowSystemSwitchedOff();  // a menu closed, on the main thread: the same, once the shader mod's settings were saved
+	[[nodiscard]] bool        ShadowSystem();             // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
+	[[nodiscard]] std::string LightingReport();           // the same as JSON, for DevBench
 	// his 384 (Illuminated's look): on Vanilla every light of ours a third brighter under the slider and its color stronger
 	[[nodiscard]] float       VanillaStrength();
 	[[nodiscard]] RE::NiColor VanillaLook(RE::NiColor a_color);
@@ -496,6 +497,7 @@ namespace Plugin
 	void               RestoreNativeShadow();                                   // the save did not load: that light goes back
 	void               DropNativeShadow();                                      // a game loaded: nothing given back
 	void               NoteLoadingScreen() noexcept;                            // a loading screen ended (any thread): forgotten next update
+	[[nodiscard]] bool NativeShadowPending() noexcept;                          // a light is held as a native shadow, or on its way to or from one
 	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
 	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights

@@ -1142,8 +1142,10 @@ namespace Plugin
 			return;
 		}
 		{
-			std::lock_guard lock(gPresetLock);
+			std::lock_guard       lock(gPresetLock);
+			SettingsFile::Reading reading{ gPresetsUnread };
 			ReadPresetsLocked();  // here on the main thread, so the menu never reads a file on its own thread
+			reading.Done();
 		}
 		MenuStyle::gTheme = MenuStyle::MakeTheme(0xFFD58A);  // warm spell-light gold
 		// Illuminated's order (Choose Your Own Color right below Lights, Praedy's Staves right below Configs); the fading module adds

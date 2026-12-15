@@ -256,12 +256,24 @@ namespace Plugin
 				one->tries = 0;
 			}
 		}
+
+		// a loading screen that closed since the last look is settled first, whoever looks: the player update, or a save about to load
+		void SettleClosedScreens(RE::ShadowSceneNode* a_scene, const RE::NiAVObject* a_body)
+		{
+			if (const auto loads = gLoadsSeen.load(std::memory_order_acquire); loads != gLoadsDone) {
+				gLoadsDone = loads;
+				gLoading = false;
+				SettleAfterLoadingScreen(a_scene, a_body);
+			}
+		}
 	}
 
 	bool NativeShadowHolds(const RE::NiLight* a_light) noexcept
 	{
 		return a_light && (gCast.light.get() == a_light || gLeaving.light.get() == a_light);
 	}
+
+	bool NativeShadowPending() noexcept { return gCast.step != Step::kNone || gLeaving.step != Step::kNone; }
 
 	bool NativeShadowKind(std::uint32_t a_kind) noexcept
 	{
@@ -276,11 +288,7 @@ namespace Plugin
 		}
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* body = player ? player->Get3D(false) : nullptr;
-		if (const auto loads = gLoadsSeen.load(std::memory_order_acquire); loads != gLoadsDone) {
-			gLoadsDone = loads;
-			gLoading = false;
-			SettleAfterLoadingScreen(scene, body);
-		}
+		SettleClosedScreens(scene, body);
 		if (gLoading) {
 			return;
 		}
@@ -372,7 +380,12 @@ namespace Plugin
 	void HoldNativeShadowForLoad()
 	{
 		// a save is loading over this game: a light cast now stays in the scene and stays ours, and one off the scene this update waits,
-		// to see whether the load goes through (DropNativeShadow) or leaves this game standing (RestoreNativeShadow)
+		// to see whether the load goes through (DropNativeShadow) or leaves this game standing (RestoreNativeShadow). A screen closed before
+		// this save is settled now: left for the next update, it would end this save's hold
+		if (auto* scene = LightKit::Scene()) {
+			auto* player = RE::PlayerCharacter::GetSingleton();
+			SettleClosedScreens(scene, player ? player->Get3D(false) : nullptr);
+		}
 		gLoading = true;
 		for (auto* one : { &gCast, &gLeaving }) {
 			if (one->step == Step::kToShadow) {

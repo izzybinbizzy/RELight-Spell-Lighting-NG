@@ -292,6 +292,7 @@ namespace Plugin
 
 	void LoadSettings(bool a_log)
 	{
+		SettingsFile::Reading reading{ gUnread };
 		gOtherSwitches.clear();
 		gOtherStrengths.clear();
 		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
@@ -389,6 +390,7 @@ namespace Plugin
 				}
 			}
 		}
+		reading.Done();
 		// an unreadable file is not a file with no picks: nothing is carried over from the 2.5 install over it
 		if (!picksRead && !file.Unreadable()) {
 			CarryOldPicks(a_log);

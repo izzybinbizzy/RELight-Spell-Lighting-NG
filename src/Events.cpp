@@ -33,6 +33,18 @@ namespace Plugin
 			DropBurningBanners();  // a banner lights again at its next stage
 		}
 
+		// a menu closed: the shader mod's shadows may have been switched off and saved meanwhile. The lights it would now leave out are made
+		// again as plain ones; a light of RE::Light's cast natively goes back the two-step way (Hooks.cpp PlaceHerShadow)
+		void AfterMenu()
+		{
+			if (ShadowSystemSwitchedOff()) {
+				RenewHeldLights();
+				RenewBodyLights();
+				DropSheathedGlow();
+				HandMerge::Drop();
+			}
+		}
+
 		class LoadingWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 		{
 		public:
@@ -44,6 +56,10 @@ namespace Plugin
 						NoteLoadingScreen();
 						if (auto* tasks = SKSE::GetTaskInterface()) {
 							tasks->AddTask([]() { LightKit::Guarded("loading screen ended", []() { AfterLoadingScreen(); }); });
+						}
+					} else if (a_event && !a_event->opening && ShadowSystem()) {
+						if (auto* tasks = SKSE::GetTaskInterface()) {
+							tasks->AddTask([]() { LightKit::Guarded("menu closed", []() { AfterMenu(); }); });
 						}
 					}
 				});
