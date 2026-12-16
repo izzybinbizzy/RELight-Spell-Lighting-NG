@@ -48,9 +48,9 @@
 //   DevBench.cpp    inspect kind=relight and the tool relight.control, when DevBench is loaded (optional; Illuminated's way);
 //                   DevBenchGlue.h and DevBenchAPI.* are the shared copies (master: Tools\Shared Plugin Code)
 
+#include "EngineFixesCheck.h"
 #include "BeamRow.h"
 #include "Fade.h"
-#include "FloorLightFix.h"
 #include "EffectElements.h"
 #include "GroundElement.h"
 #include "Plugin.h"
@@ -67,7 +67,7 @@ namespace
 		const auto loadStarted = std::chrono::steady_clock::now();
 		// the advanced settings file's own values - read with the fading module's, in Fade::OnDataLoaded
 		Fade::Tuning::Register("General", "NearbyDistance", 2800.0f, 300.0f, 30000.0f,
-			"How far from you other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", Plugin::gNearby);
+			"How far from the player other casters' hand lights are lit when Hand lights for is set to Everyone nearby, in game units.", Plugin::gNearby);
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLights", 1.0f, 0.0f, 1.0f,
 			"1 lets a hand light light the ground around it too without Community Shaders; 0 turns that off.", Plugin::gGroundLightsOn);
 		Fade::Tuning::Register("Vanilla and ENB", "VanillaColorStrength", 1.4f, 0.5f, 3.0f,
@@ -76,12 +76,12 @@ namespace
 			"Vanilla only: how bright every light is before the Brightness slider; 1 is as made.", Plugin::gVanillaStrength);
 		// read on every game so the one shipped file can carry it; only Skyrim VR uses it, as in Illuminated
 		Fade::Tuning::Register("Vanilla and ENB", "GroundLightAtVRHand", 0.0f, 0.0f, 1.0f,
-			"Skyrim VR only: 1 hangs a hand's ground light at your VR hand, 0 at your body's hand.", Plugin::gGroundLightVRHand);
+			"Skyrim VR only: 1 hangs a hand's ground light at the VR hand, 0 at the body's hand.", Plugin::gGroundLightVRHand);
 		// the rows along streams, sprays and bolts (BeamRow.h, the same in both mods)
 		Fade::Tuning::Register("Streams and Rows", "RowSpacing", 70.0f, 20.0f, 400.0f,
 			"The most space between two lights in a stream's row, in game units; smaller gives more lights, closer together.", BeamRow::gTune.spacing);
 		Fade::Tuning::Register("Streams and Rows", "RowLightsWithoutShaders", 5.0f, 1.0f, 20.0f,
-			"How many lights a stream's row may have without Community Shaders; more can leave the ground lit only near your hands.", BeamRow::gTune.plainLights);
+			"How many lights a stream's row may have without Community Shaders; more can leave the ground lit only near the hands.", BeamRow::gTune.plainLights);
 		Fade::Tuning::Register("Streams and Rows", "RowStrengthVanilla", 1.1f, 0.1f, 3.0f,
 			"How bright a stream's row is on Vanilla, compared with Community Shaders.", BeamRow::gTune.vanilla);
 		Fade::Tuning::Register("Streams and Rows", "RowStrengthENB", 0.5f, 0.1f, 3.0f,
@@ -90,7 +90,7 @@ namespace
 			"How far the light of a lingering spell cloud (Ice Storm) reaches on Community Shaders, times its row's reach.", BeamRow::gTune.cloudReachShaders);
 		// VAE Reborn's swirls (his "add an option for vaer swirls ... to change it's brightness"; VaerSwirls.cpp)
 		Fade::Tuning::Register("Enchanted Weapons", "VAERebornEffects", 4.0f, 0.0f, 4.0f,
-			"How bright VAE Reborn's enchantment effects (the swirls on the blade) are: 1 is VAE Reborn's own, 4 this mod's brighter look, 0 hides them. "
+			"How bright VAE Reborn's enchantment effects (the swirls on the blade) are: 1 is VAE Reborn's own, 4 this mod's brighter look, 0 hides the swirls. "
 			"Needs the VAER Reborn switch on; a weapon already drawn changes when drawn again.",
 			Plugin::gVaeEffects);
 		// spells left on the ground (GroundElement.h, the same in both mods): one reach, then a strength and a reach per element
@@ -168,16 +168,14 @@ namespace
 		Plugin::DropRows();
 		Plugin::DropWaitingLoads();
 		HandMerge::Drop();
+		Plugin::HoldNativeShadowForLoad();
 		Fade::OnGameLoading();
 	}
 
 	// with Illuminated installed too, RELight does not run and its message tells the player to remove one: the two light the same spells
 	std::atomic<bool> gBothLightingMods{ false };
 
-	[[nodiscard]] bool IlluminatedModLoaded()
-	{
-		return GetModuleHandleA("Illuminated.dll") != nullptr;
-	}
+	[[nodiscard]] bool IlluminatedModLoaded() { return GetModuleHandleA("Illuminated.dll") != nullptr; }
 
 	void Handle(SKSE::MessagingInterface::Message* a_msg)
 	{
@@ -193,6 +191,7 @@ namespace
 		}
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
+			EngineFixesCheck::Judge("RELight - Spell Lighting NG");
 			Fade::OnPluginLoad();       // the fading module: logs whether powerofthree's Tweaks (required) keeps the editor IDs
 			Plugin::OfferToDevBench();  // inspect kind=relight and relight.control, when DevBench is loaded (optional)
 			Fade::OnPostLoad();
@@ -235,6 +234,12 @@ namespace
 				SKSE::log::warn("the save did not load: this game's lights are made again");
 				Plugin::RenewAfterFailedLoad();
 			}
+			// a failed load keeps the game that was running, and its lights' registrations with it; a game that loaded forgets them first,
+			// before any step below that could stop the rest
+			if (a_msg->type == SKSE::MessagingInterface::kNewGame || a_msg->data) {
+				Plugin::DropNativeShadow();
+				Plugin::ForgetWeaponRegistrations();
+			}
 			// a save holds the Burn'em Banners global as it was when it was made: the menu's switch wins (Illuminated's ApplyGlobals)
 			Plugin::SyncBurnEmGlobal();
 			Plugin::ApplyWards("a save loaded");  // a ward mod that resets art at load may have put it back
@@ -260,20 +265,25 @@ namespace
 SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 {
 	// ONE trampoline for every call this DLL wraps, 14 bytes a 5-byte call: the spell-light sites (4 on AE, 3 on SE: the fourth
-	// is AE's alone), the cell animations, Burn'em's burn start and the shared Floor Light Fix's (AE 2 x 14, 1.5.97 its drain call
-	// alone; trampoline check.py counts them). VR writes only the three spell-light sites, so it asks for those alone
-	const bool vr = REL::Module::IsVR();
-	const bool ae = REL::Module::IsAE();
-	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = vr ? 3 * 14 : ae ? 6 * 14 + FloorLightFix::kTrampolineBytes :
-	                                                                              5 * 14 + FloorLightFix::kTrampolineBytes - 14 });
+	// is AE's alone), the cell animations and Burn'em's burn start (trampoline check.py counts them). VR writes only the three
+	// spell-light sites, so it asks for those alone
+	const bool            vr = REL::Module::IsVR();
+	const bool            ae = REL::Module::IsAE();
+	constexpr std::size_t kSite = 14;
+	SKSE::Init(a_skse, { .trampoline = true, .trampolineSize = vr ? 3 * kSite : ae ? 6 * kSite :
+	                                                                                 5 * kSite });
 	// the wrong game: loaded but idle - a false here makes SKSE add its own "exit game?" box over the guard's
 	if (!RuntimeGuard::RightGame("RELight - Spell Lighting NG", "RELight - Spell Lighting NG", "RELight - Spell Lighting NG - VR")) {
 		return true;
 	}
-	// the shared Floor Light Fix (until Engine Fixes carries it): the first of our mods to load hooks it, the rest stand down
-	FloorLightFix::Install();
 	// the spell-light hooks are installed at SKSE's post-load (OnMessage), after every plugin has loaded
-	SKSE::GetMessagingInterface()->RegisterListener(OnMessage);
+	// a refused listener means no moment ever comes: the log says so rather than the plugin idling without a word
+	if (const auto* messaging = SKSE::GetMessagingInterface(); !messaging || !messaging->RegisterListener(OnMessage)) {
+		try {
+			SKSE::log::critical("SKSE's messages could not be listened to: no light is made this session");
+		} catch (...) {
+		}
+	}
 	SKSE::log::info("RELight - Spell Lighting NG {} loaded on Skyrim {} ({}); waiting for the game's data", SKSE::GetPluginVersion().string("."), REL::Module::get().version().string("."),
 		REL::Module::IsVR() ? "VR build" : "SE / AE build");
 	return true;

@@ -27,6 +27,7 @@
 
 #include "DataText.h"
 #include "Plugin.h"
+#include "VibrantLights.h"
 
 #include <unordered_set>
 
@@ -156,12 +157,18 @@ namespace Plugin
 			if (!lists) {
 				return;
 			}
-			lists->ForEachShaderEffect([](RE::ShaderReferenceEffect* a_effect) {
-				const auto opt = a_effect ? OptionOfShader(a_effect->effectData) : kNone;
-				auto*      root = opt != kNone ? EnchantRootOf(a_effect) : nullptr;
+			// a blade in Vibrant Weapons EAE's art is lit by its enchantment's shader as any other: that light answers to the Vibrant option
+			const auto vibrant = VibrantLights::Arts().empty() ? kNone : VibrantOption();
+			lists->ForEachShaderEffect([vibrant](RE::ShaderReferenceEffect* a_effect) {
+				const auto own = a_effect ? OptionOfShader(a_effect->effectData) : kNone;
+				auto       opt = own;
+				if (opt != kNone && vibrant != kNone && VibrantLights::OnBlade(skyrim_cast<RE::WeaponEnchantmentController*>(a_effect->controller))) {
+					opt = vibrant;
+				}
+				auto* root = opt != kNone ? EnchantRootOf(a_effect) : nullptr;
 				if (root) {
 					const auto* hue = LightKit::FleshFx::HueOf(a_effect->effectData);
-					const auto  kind = EnchantKindOf(a_effect, opt);
+					const auto  kind = EnchantKindOf(a_effect, own);  // an artifact in that art stays an artifact
 					std::size_t direct = 0;
 					std::size_t deeper = 0;
 					RE::BSVisit::TraverseScenegraphLights(root, [opt, hue, root, kind, &direct, &deeper](RE::NiPointLight* a_light) {
@@ -261,8 +268,8 @@ namespace Plugin
 			if (EnchantedWeaponsOn() || a_option >= opts.size() || !DataText::EnchantedOption(opts[a_option].name)) {
 				return false;
 			}
-			// a flesh spell's light on the body is no weapon's, whatever the hand holds
-			if (EnchantStrengthOf(a_light) == Strength::kGlows) {
+			// a flesh spell's light on the body is no weapon's, whatever the hand holds; an artifact's option keeps its light in any art
+			if (EnchantStrengthOf(a_light) != Strength::kEnchanted) {
 				return false;
 			}
 			auto*       ref = ReferenceOf(a_light);
@@ -385,7 +392,8 @@ namespace Plugin
 		// RE::Light puts the player's enchantment lights back into the scene only when she goes indoors or outdoors
 		// (ReinitializeEnchantmentLights): after an outdoor-to-outdoor fast travel her drawn weapon's light stays out of it until
 		// a new equip makes a new light. For four seconds after her cell changes, she draws or equips (Events.cpp), twice a second, her
-		// drawn weapons' RE::Light lights missing from both lists are added back; nothing is walked the rest of the time.
+		// drawn weapons' RE::Light lights missing from both lists and from the add queue are added back; nothing is walked the rest of
+		// the time.
 		std::atomic<int> gWeaponChecks{ 0 };
 		// her last equip's base id from the event sink (any thread), and whether more than one came before the main thread looked
 		std::atomic<RE::FormID> gHerEquip{ 0 };
@@ -408,12 +416,68 @@ namespace Plugin
 		std::atomic<bool> gOptionsLook{ true };
 		constexpr int     kWeaponChecks = 8;
 
-		bool InScene(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light)
+		// where her light stands in the scene now: in its plain list (its entry), in its shadow list, waiting in the add queue, or out
+		enum class InScene
 		{
-			auto& rt = a_ssn->GetRuntimeData();
-			return std::ranges::any_of(rt.activeLights, [a_light](const auto& b) { return b && b->light.get() == a_light; }) ||
-			       std::ranges::any_of(rt.activeShadowLights, [a_light](const auto& b) { return b && b->light.get() == a_light; });
+			kOut,
+			kPlain,
+			kShadow,
+			kQueued
+		};
+
+		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(const RE::BSLight* a_entry);
+
+		// a plain entry's registration is read here, under the lock, so the scene never frees the entry while it is read
+		[[nodiscard]] InScene WhereIs(RE::ShadowSceneNode* a_ssn, const RE::NiLight* a_light, RE::ShadowSceneNode::LIGHT_CREATE_PARAMS& a_params)
+		{
+			const auto is = [a_light](const RE::NiPointer<RE::BSLight>& a_b) { return a_b && a_b->light.get() == a_light; };
+			auto&      rt = a_ssn->GetRuntimeData();
+			// other threads queue adds, and the scene moves them into its lists under this lock (its light pass 106335 and queue
+			// processing 106336 take it first): held over every read, a light moving between them is never missed. It is let go before
+			// the put-back, so an add queued in that short gap can still be doubled, as before this read
+			const RE::BSSpinLockGuard guard(rt.lightQueueLock);
+			if (const auto it = std::ranges::find_if(rt.activeLights, is); it != rt.activeLights.end()) {
+				a_params = ParamsOf(it->get());
+				return InScene::kPlain;
+			}
+			if (std::ranges::any_of(rt.activeShadowLights, is)) {
+				return InScene::kShadow;
+			}
+			// RE::Light's own add, queued this frame: putting it back now would register it twice
+			return std::ranges::any_of(rt.lightQueueAdd, is) ? InScene::kQueued : InScene::kOut;
 		}
+
+		// the five flags the scene was given for a plain light, read back off its entry (ShadowSceneNode::AddLight 106326 stores each
+		// byte as given: dynamic, portal strict, land and water at +0x46-+0x62, never fades at +0x63, which CommonLib names lodFade -
+		// Signatures 106326 +0x1D9 / +0x232); fov, falloff, near and depth bias reach only a shadow light, and a restricted node or
+		// lens flare is not carried. A shadow entry is never read: Open Shaders' Promote makes shadow lights of plain ones
+		[[nodiscard]] RE::ShadowSceneNode::LIGHT_CREATE_PARAMS ParamsOf(const RE::BSLight* a_entry)
+		{
+			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS p{};
+			p.dynamic = a_entry->dynamic;
+			p.shadowLight = false;
+			p.portalStrict = a_entry->portalStrict;
+			p.affectLand = a_entry->affectLand;
+			p.affectWater = a_entry->affectWater;
+			p.neverFades = a_entry->lodFade;
+			p.fov = RE::NI_TWO_PI;
+			p.falloff = 1.0f;
+			p.nearDistance = 5.0f;
+			p.depthBias = 1.0f;
+			return p;
+		}
+
+		// how each of her enchantment lights was registered, read while it was in the scene, so one put back is registered as
+		// RE::Light registered it (its config's portal strict and the rest; RE::Light's own re-add, ReinitializeEnchantmentLights,
+		// passes its config's values too). Kept by address with RE::Light's config id (the light's +0x138, which RE::Light writes);
+		// the address is compared with the lights the walk just found, never read through. Main thread
+		struct Registered
+		{
+			const RE::NiLight*                       light{ nullptr };
+			std::uint32_t                            config{ 0 };
+			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS params{};
+		};
+		std::vector<Registered> gRegistered;
 
 		void GiveBackDroppedWeaponLights(RE::ShadowSceneNode* a_ssn, bool a_timed)
 		{
@@ -449,9 +513,37 @@ namespace Plugin
 					});
 				}
 			}
+			// a light no longer under her weapon or shield is forgotten
+			std::erase_if(gRegistered, [](const Registered& a_r) {
+				return std::ranges::none_of(mine, [&a_r](const RE::NiPointLight* a_l) { return a_l == a_r.light; });
+			});
 			static std::uint32_t logged = 0;
 			for (auto* light : mine) {
-				if (light->parent && !InScene(a_ssn, light) && LightKit::AddToScene(a_ssn, light, 1.0f, false)) {
+				// a light on its way to or from its native shadow (NativeShadows.cpp) is out of the scene for one update on purpose
+				if (!light->parent || NativeShadowHolds(light)) {
+					continue;
+				}
+				const std::uint32_t                      config = light->GetLightRuntimeData().unk138;
+				auto                                     kept = std::ranges::find_if(gRegistered, [light](const Registered& a_r) { return a_r.light == light; });
+				RE::ShadowSceneNode::LIGHT_CREATE_PARAMS read{};
+				const auto                               where = WhereIs(a_ssn, light, read);
+				// in the scene: its registration as it stands now is kept, whoever made it (an entry this put back itself holds the
+				// values it was put back with, so reading it changes nothing; RE::Light's own re-add is read the next time)
+				if (where == InScene::kPlain) {
+					if (kept != gRegistered.end()) {
+						*kept = { light, config, read };
+					} else {
+						gRegistered.push_back({ light, config, read });
+					}
+					continue;
+				}
+				if (where != InScene::kOut) {
+					continue;
+				}
+				// as it was registered when it was read in the scene; never read (or another config at that address): the plain
+				// registration with portals off, as this put it back before it read entries
+				const bool known = kept != gRegistered.end() && kept->config == config;
+				if (known ? a_ssn->AddLight(light, kept->params) != nullptr : LightKit::AddToScene(a_ssn, light, 1.0f, false) != nullptr) {
 					gOptionsLook.store(true, std::memory_order_relaxed);  // the sheathed net and the switches see it too
 					if (logged < 5) {
 						++logged;
@@ -540,7 +632,10 @@ namespace Plugin
 		std::erase_if(gEnchant, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
 		std::erase_if(gEnchantKind, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
 		std::erase_if(gFlesh, [&](const auto& a_kv) { return a_gone.contains(a_kv.first); });
+		std::erase_if(gRegistered, [&](const Registered& a_r) { return a_gone.contains(a_r.light); });
 	}
+
+	void ForgetWeaponRegistrations() { gRegistered.clear(); }
 
 	void NoteOptionsLook() { gOptionsLook.store(true, std::memory_order_relaxed); }
 

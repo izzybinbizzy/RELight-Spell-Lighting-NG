@@ -213,11 +213,21 @@ namespace Plugin
 
 		// a switch's sliders behind a Settings button on its line, the way RE::Light's menu opens a row's settings; the caller's PushID
 		// keeps each switch's popup apart
+		// the test window's ask (DevBench relight.control settingspopup): open the popup of the n-th Settings button drawn, once
+		std::atomic_int gTestPopup{ -1 };
+		bool            gInTestWindow = false;  // the render thread's: that window is being drawn
+		int             gButtonsSeen = 0;
+
 		template <class F>
 		void SettingsButton(F&& a_sliders)
 		{
 			ImGuiMCP::SameLine(0.0f, 24.0f);
-			if (ImGuiMCP::SmallButton(T("Settings"))) {
+			const int  wanted = gInTestWindow ? gTestPopup.load() : -1;
+			const bool asked = wanted >= 0 && gButtonsSeen++ == wanted;
+			if (ImGuiMCP::SmallButton(T("Settings")) || asked) {
+				if (asked) {
+					gTestPopup = -1;
+				}
 				ImGuiMCP::OpenPopup("sliders");
 			}
 			MenuStyle::Tip(T("Opens this option's brightness settings."));
@@ -508,12 +518,15 @@ namespace Plugin
 		std::atomic_bool gPresetsUnread{ false };
 		// every such read held only a few letters that are not UTF-8: its presets are read
 		std::atomic_bool gPresetsDamaged{ false };
+		// the start's read found no file of the new name (a first preset, or only the old name's)
+		std::atomic_bool gPresetsAbsent{ false };
 
 		void ReadPresetsLocked()
 		{
 			gPresets.clear();
 			const auto from = Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath);
 			const auto file = SettingsFile::Whole(from);
+			gPresetsAbsent = from != kPresetsPath || file.state == SettingsFile::State::kAbsent;
 			// the 2.5-name file is never written: only the new one held unread, or a damaged one of either name (a new file saved from it
 			// would drop its damaged presets and be read in its place), keeps this session's presets from being saved
 			if (file.Unreadable() && (from == kPresetsPath || file.Damaged())) {
@@ -526,8 +539,9 @@ namespace Plugin
 			} else if (file.Unreadable()) {
 				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
 			}
-			std::istringstream in(file.text);
-			std::string        line;
+			auto        in = SettingsFile::Lines(file.text);
+			std::string line;
+			bool        inPreset = false;  // under a valid header: an invalid one ends the preset before it too
 			for (bool first = true; std::getline(in, line); first = false) {
 				if (first && line.starts_with("\xEF\xBB\xBF")) {
 					line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
@@ -542,20 +556,27 @@ namespace Plugin
 				if (t.empty() || t.front() == ';') {
 					continue;
 				}
-				if (t.front() == '[' && t.back() == ']') {
-					const auto section = t.substr(1, t.size() - 2);
+				// any line that opens a header ends the preset before it; only a whole header ([group|name]) opens a new one
+				if (t.front() == '[') {
+					const bool whole = t.size() >= 2 && t.back() == ']';
+					const auto section = whole ? t.substr(1, t.size() - 2) : std::string_view{};
 					const auto bar = section.find('|');
-					if (bar != std::string_view::npos && bar + 1 < section.size()) {
+					// a bracket inside the header is no name the menu would give, so such a line opens no preset
+					const bool clean = section.find_first_of("[]") == std::string_view::npos;
+					// a name of only spaces is no name the menu would save (it trims them away and refuses an empty one)
+					const bool named = bar != std::string_view::npos && section.substr(bar + 1).find_first_not_of(" \t\r\f\v") != std::string_view::npos;
+					inPreset = whole && clean && named;
+					if (inPreset) {
 						gPresets.push_back({ std::string(section.substr(0, bar)), std::string(section.substr(bar + 1)), {} });
 					}
 					continue;
 				}
 				const auto eq = t.find('=');
 				int        v = 0;
-				if (eq != std::string_view::npos && !gPresets.empty()) {
-					const auto val = t.substr(eq + 1);
+				if (eq != std::string_view::npos && inPreset) {
+					const auto val = Fade::SettingsText::Trim(t.substr(eq + 1));  // a line edited by hand may carry spaces
 					if (const auto [end, ec] = std::from_chars(val.data(), val.data() + val.size(), v); ec == std::errc{}) {
-						gPresets.back().values.emplace_back(std::string(t.substr(0, eq)), v);
+						gPresets.back().values.emplace_back(std::string(Fade::SettingsText::Trim(t.substr(0, eq))), v);
 					}
 				}
 			}
@@ -573,15 +594,12 @@ namespace Plugin
 			}
 			std::error_code ec;
 			std::filesystem::create_directories(std::filesystem::path(kPresetsPath).parent_path(), ec);
-			const std::string tmp = std::string(kPresetsPath) + ".tmp";
-			if (const int cause = SettingsFile::WriteText(tmp, a_all, true); cause != 0) {
+			const int cause = SettingsFile::Save(kPresetsPath, a_all, gPresetsAbsent);
+			if (cause == EEXIST) {
+				gPresetsUnread = true;
+				SKSE::log::warn("presets: {} was made after the game started and was never read - it is left as it is, no preset is saved this session", kPresetsPath);
+			} else if (cause != 0) {
 				SKSE::log::warn("presets: {} could not be written ({})", kPresetsPath, SettingsFile::Cause(cause));
-				std::filesystem::remove(tmp, ec);
-				return;
-			}
-			if (std::filesystem::rename(tmp, kPresetsPath, ec); ec) {
-				SKSE::log::warn("presets: {} could not be replaced ({})", kPresetsPath, ec.message());
-				std::filesystem::remove(tmp, ec);
 			}
 		}
 
@@ -596,6 +614,10 @@ namespace Plugin
 				for (const auto& [k, v] : p.values) {
 					text << k << "=" << v << "\n";
 				}
+			}
+			if (!text) {
+				SKSE::log::warn("presets: not saved - there was not enough memory to write them out");  // a part is never saved as the whole
+				return;
 			}
 			auto* tasks = SKSE::GetTaskInterface();
 			if (!tasks) {
@@ -1006,19 +1028,23 @@ namespace Plugin
 			DrawUnreadNotice();
 			GlowHeading("Spell Shadows", Icon::kBulb);
 			// Illuminated's same two settings: her hand and staff lights cast a shadow through lights of our own, on every lighting;
-			// the hand shadow style: Dynamic, a shadow from each lit hand, or Anchored, one steady shadow from between them
+			// the hand shadow style: Dynamic, a shadow that moves with the arms, or Anchored, one that holds its shape
 			bool herShadows = HandAndStaffShadows();
 			if (ImGuiMCP::Checkbox(T("Hand and staff shadows"), &herShadows)) {
 				SetHandAndStaffShadows(herShadows);
 				SaveSettings();
 			}
-			MenuStyle::Tip(T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
+			MenuStyle::Tip(ShadowSystem() ?
+							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them. A change takes hold at the next cast or draw.") :
+							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
 
 			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
-			const std::vector<const char*> styleTips{ T("A light in each hand: each hand casts its own shadow, and both move with the arms, as two lamps would."),
+			const std::vector<const char*> styleTips{ T("One shadow from the light in the hands. It moves with the arms, as a lamp held in them would."),
 				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
-			int                            handStyle = HandShadowsAnchored() ? 1 : 0;
-			ImGuiMCP::BeginDisabled(!herShadows);
+			// where the shader mod's own shadow system casts the hands' shadow: Dynamic only, the style cannot change it there
+			const bool csStyle = ShadowSystem();
+			int        handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
+			ImGuiMCP::BeginDisabled(!herShadows || csStyle);
 			ImGuiMCP::SetNextItemWidth(220.0f);
 			if (ChoiceCombo(T("Hand shadow style"), handStyle, styles, styleTips)) {
 				SetHandShadowsAnchored(handStyle == 1);
@@ -1076,15 +1102,25 @@ namespace Plugin
 		void __stdcall DrawTestWindow()
 		{
 			const auto page = gTestPage.load();
+			gButtonsSeen = 0;
 			ImGuiMCP::SetNextWindowPos(ImGuiMCP::ImVec2(40.0f, 20.0f), ImGuiMCP::ImGuiCond_Always);
 			ImGuiMCP::SetNextWindowSize(ImGuiMCP::ImVec2(820.0f, 1040.0f), ImGuiMCP::ImGuiCond_Always);
 			if (ImGuiMCP::Begin("RELight (test)", nullptr, ImGuiMCP::ImGuiWindowFlags_NoCollapse) && page >= 0 &&
 				static_cast<std::size_t>(page) < kTestPages.size()) {
 				// guarded inside Begin / End, so a throw never leaves the window open on ImGui's stack
+				gInTestWindow = true;
 				LightKit::Guarded("menu: test window", kTestPages[static_cast<std::size_t>(page)].second);
+				gInTestWindow = false;
 			}
 			ImGuiMCP::End();
 		}
+	}
+
+	bool ShowTestPopup(int a_button)
+	{
+		const bool open = gTestWindow && gTestPage.load() >= 0;
+		gTestPopup = open && a_button >= 0 ? a_button : -1;
+		return open;
 	}
 
 	std::string ShowTestPage(int a_page)
@@ -1111,8 +1147,10 @@ namespace Plugin
 			return;
 		}
 		{
-			std::lock_guard lock(gPresetLock);
+			std::lock_guard       lock(gPresetLock);
+			SettingsFile::Reading reading{ gPresetsUnread };
 			ReadPresetsLocked();  // here on the main thread, so the menu never reads a file on its own thread
+			reading.Done();
 		}
 		MenuStyle::gTheme = MenuStyle::MakeTheme(0xFFD58A);  // warm spell-light gold
 		// Illuminated's order (Choose Your Own Color right below Lights, Praedy's Staves right below Configs); the fading module adds

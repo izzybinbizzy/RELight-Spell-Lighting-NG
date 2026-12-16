@@ -18,12 +18,31 @@ namespace Plugin
 		// lit keeps drawing it. So each is let go on the main thread and the passes make it again (Dynamic Wards' way). A sink only queues this
 		void AfterLoadingScreen()
 		{
+			// its own guard: a failed look costs only the answer, never the lights made again below. Switched off, nothing takes the native
+			// shadow's update any more, and this loading screen has emptied the scene's lists, so what it held is let go here
+			LightKit::Guarded("shadow system look", []() {
+				if (ReadShadowSystemAgain()) {
+					DropNativeShadow();
+				}
+			});
 			RenewHeldLights();
 			RenewBodyLights();
 			DropSheathedGlow();  // made again by its next pass
 			RenewGroundLights();
 			HandMerge::Drop();     // her shadow carriers too: the next player update hangs new ones
 			DropBurningBanners();  // a banner lights again at its next stage
+		}
+
+		// a menu closed: the shader mod's shadows may have been switched off and saved meanwhile. The lights it would now leave out are made
+		// again as plain ones; a light of RE::Light's cast natively goes back the two-step way (Hooks.cpp PlaceHerShadow)
+		void AfterMenu()
+		{
+			if (ShadowSystemSwitchedOff()) {
+				RenewHeldLights();
+				RenewBodyLights();
+				DropSheathedGlow();
+				HandMerge::Drop();
+			}
 		}
 
 		class LoadingWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
@@ -33,8 +52,14 @@ namespace Plugin
 			{
 				LightKit::Guarded("loading screen event", [a_event]() {
 					if (a_event && !a_event->opening && std::string_view(a_event->menuName.c_str()) == RE::LoadingMenu::MENU_NAME) {
+						// the light cast natively is forgotten by the very next player update, ahead of any task queued here
+						NoteLoadingScreen();
 						if (auto* tasks = SKSE::GetTaskInterface()) {
 							tasks->AddTask([]() { LightKit::Guarded("loading screen ended", []() { AfterLoadingScreen(); }); });
+						}
+					} else if (a_event && !a_event->opening && ShadowSystem()) {
+						if (auto* tasks = SKSE::GetTaskInterface()) {
+							tasks->AddTask([]() { LightKit::Guarded("menu closed", []() { AfterMenu(); }); });
 						}
 					}
 				});
@@ -211,6 +236,7 @@ namespace Plugin
 	// hands' pass, which waits for the game's next event, looks now (main thread)
 	void RenewAfterFailedLoad()
 	{
+		LightKit::Guarded("native shadow after a failed load", []() { RestoreNativeShadow(); });
 		AfterLoadingScreen();
 		Fade::WakeHands();
 	}

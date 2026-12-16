@@ -8,6 +8,8 @@
 
 #include "LightKit.h"
 
+#include <shared_mutex>
+
 #include <array>
 #include <cstdint>
 
@@ -134,8 +136,11 @@ namespace Plugin
 	// the lights are written in Community Shaders' inverse square words (a flag and the cutoff in two words of a light - LightKit.h
 	// has how); off it they are drawn plain (LightKit::PlainOf) and those words are ambient color
 	[[nodiscard]] bool        InverseSquare();
-	[[nodiscard]] bool        LightLimitFix();   // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
-	[[nodiscard]] std::string LightingReport();  // the same as JSON, for DevBench
+	[[nodiscard]] bool        LightLimitFix();            // CommunityShaders.dll is loaded: a light of ours carries Light Limit Fix's words, inverse square or not
+	bool                      ReadShadowSystemAgain();    // after a loading screen, on the main thread: true when the shader mod's local shadows were switched off
+	[[nodiscard]] bool        ShadowSystemSwitchedOff();  // a menu closed, on the main thread: the same, once the shader mod's settings were saved
+	[[nodiscard]] bool        ShadowSystem();             // Open Shaders, or Bottled Shaders with Local Light Shadows on: a shadow light of ours past the game's four slots stays lit
+	[[nodiscard]] std::string LightingReport();           // the same as JSON, for DevBench
 	// his 384 (Illuminated's look): on Vanilla every light of ours a third brighter under the slider and its color stronger
 	[[nodiscard]] float       VanillaStrength();
 	[[nodiscard]] RE::NiColor VanillaLook(RE::NiColor a_color);
@@ -287,23 +292,25 @@ namespace Plugin
 	void                                     RetuneBurningBanners();                                       // a setting changed: the burning banners' lights under the new values (main thread)
 	void                                     DropBurningBanners();                                         // a load or a loading screen: every banner light let go (main thread)
 	// the five nature switches (Settings.cpp, NatureKind.h): index 0 frost ... 4 plants; -1 = no kind, always on
-	[[nodiscard]] bool NatureLightsOn(int a_index);
-	void               SetNatureLightsOn(int a_index, bool a_on);
-	[[nodiscard]] bool AnyNatureOff();
-	[[nodiscard]] int  NatureIndexOf(const RE::TESForm* a_form);  // the kind of a form's model, -1 for none
-	[[nodiscard]] bool NatureKindOff(std::string_view a_path);    // a model of a kind whose switch is off
-	[[nodiscard]] bool EnbShaderLightsOn();                       // the ENB Lights For Effect Shaders switch (Settings.cpp)
-	void               SetEnbShaderLightsOn(bool a_on);
-	[[nodiscard]] bool EnbShaderLightsLoaded();                   // its DLL is loaded
-	[[nodiscard]] bool EnbShadersGivenBack();                     // its switch on and it loaded: its lights glow on FEC's bodies, ours stand down
-	[[nodiscard]] bool EnbShaderActor(const RE::Actor* a_actor);  // an actor its own ini lets it light
-	void               ApplyEnbShaderLights();                    // its light on our shaders: back with its switch on, else off (main thread)
-	void               TakeEnbShaderLights();                     // once, before a game loads: the body shaders we light that it lit
-	void               FindStrangeRunes();                        // data load, before the hand lights (HandLights.cpp)
-	[[nodiscard]] bool WeaponLightsOn();
-	void               SetWeaponLightsOn(bool a_on);
-	[[nodiscard]] bool EnchantedWeaponsOn();
-	void               SetEnchantedWeaponsOn(bool a_on);
+	[[nodiscard]] bool        NatureLightsOn(int a_index);
+	void                      SetNatureLightsOn(int a_index, bool a_on);
+	[[nodiscard]] bool        AnyNatureOff();
+	[[nodiscard]] int         NatureIndexOf(const RE::TESForm* a_form);  // the kind of a form's model, -1 for none
+	[[nodiscard]] bool        NatureKindOff(std::string_view a_path);    // a model of a kind whose switch is off
+	[[nodiscard]] bool        EnbShaderLightsOn();                       // the ENB Lights For Effect Shaders switch (Settings.cpp)
+	void                      SetEnbShaderLightsOn(bool a_on);
+	[[nodiscard]] bool        EnbShaderLightsLoaded();                   // its DLL is loaded
+	[[nodiscard]] bool        EnbShadersGivenBack();                     // its switch on and it loaded: its lights glow on FEC's bodies, ours stand down
+	[[nodiscard]] bool        EnbShaderActor(const RE::Actor* a_actor);  // an actor its own ini lets it light
+	void                      ApplyEnbShaderLights();                    // its light on our shaders: back with its switch on, else off (main thread)
+	void                      TakeEnbShaderLights();                     // once, before a game loads: the body shaders we light that it lit
+	void                      FindStrangeRunes();                        // data load, before the hand lights (HandLights.cpp)
+	[[nodiscard]] std::size_t VibrantOption();                           // the Vibrant Weapons EAE option, kNone while it is not installed (HandLights.cpp)
+	[[nodiscard]] bool        VibrantOursLit();                          // our Vibrant Weapons EAE option installed and lit (HandLights.cpp)
+	[[nodiscard]] bool        WeaponLightsOn();
+	void                      SetWeaponLightsOn(bool a_on);
+	[[nodiscard]] bool        EnchantedWeaponsOn();
+	void                      SetEnchantedWeaponsOn(bool a_on);
 	// a strength per kind of light beside the two main sliders, 25 to 200 % (his "All four"), each beside its kind's switch
 	enum class Strength
 	{
@@ -438,6 +445,7 @@ namespace Plugin
 	[[nodiscard]] std::size_t LiveHeldLights();
 	void                      NoteDrawing(RE::FormID a_actor);  // a weapon draw began or ended (any thread; Events.cpp)
 	void                      WatchWeaponLights();              // her cell changed, she drew or equipped: her weapon lights checked a while (any thread)
+	void                      ForgetWeaponRegistrations();      // a game loaded: no light of the last one is known by its address (main thread)
 	void                      NoteHerEquip(RE::FormID a_base);  // she equipped or unequipped something (any thread; judged on the main thread)
 	void                      WatchEvents();                    // at data load: the event sinks (Events.cpp)
 	void                      TakeBodyNotes();                  // main thread, once a frame: a body came or went on a loader thread (Events.cpp)
@@ -473,6 +481,26 @@ namespace Plugin
 	void                                                                                 NoteActorLoaded() noexcept;              // any thread: an actor's 3D came in, it may arrive with its weapon out (Held.cpp)
 	// the optional Bottled Shaders shadow download is installed (its marker file): Candlelight's body light casts a shadow
 	[[nodiscard]] bool ShadowPatch();
+	// on Community Shaders its own shadow system casts her shadows from lights of ours added as shadow lights (no carrier of ours for
+	// them there): true there while Hand and staff shadows is on and the mod's lights are
+	[[nodiscard]] bool HerShadowsByShaders();
+	// the same hand record with the omni shadow flag, for her own casts on Community Shaders; a_light itself when it has none
+	[[nodiscard]] RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light);
+	// a hand record in use whose twin could not be made: her hands keep the carrier on Community Shaders
+	[[nodiscard]] bool ShadowTwinsMissing();
+	// the hand records and their twins are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
+	// one and the game makes its light, so no cast reads a record half written. Taken before the hand lights' own lock, never inside it
+	[[nodiscard]] std::shared_mutex& RecordsWriting();
+	// RE::Light's own three kinds on Community Shaders (NativeShadows.cpp): the one of a ticked kind that lights her
+	// most is added again as a shadow light; main thread, each player update. a_kindOf: HandMerge's kind of a light
+	void               PlaceNativeShadow(bool a_on, std::uint32_t a_kinds, std::uint32_t (*a_kindOf)(RE::NiPointLight*));
+	void               HoldNativeShadowForLoad();                               // a save is loading: a light off the scene waits for its outcome
+	void               RestoreNativeShadow();                                   // the save did not load: that light goes back
+	void               DropNativeShadow();                                      // a game loaded: nothing given back
+	void               NoteLoadingScreen() noexcept;                            // a loading screen ended (any thread): forgotten next update
+	[[nodiscard]] bool NativeShadowPending() noexcept;                          // a light is held as a native shadow, or on its way to or from one
+	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
+	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);
@@ -517,8 +545,9 @@ namespace Plugin
 
 	// ------------------------------------------------------------------ Menu.cpp
 	void        RegisterMenu();
-	void        RegisterMenuTail();        // after the fading module's pages: Performance (the testing DLL's Diagnostics last)
-	std::string ShowTestPage(int a_page);  // devbench only, never saved: a menu page in a window of its own (-1 closes)
+	void        RegisterMenuTail();           // after the fading module's pages: Performance (the testing DLL's Diagnostics last)
+	std::string ShowTestPage(int a_page);     // devbench only, never saved: a menu page in a window of its own (-1 closes)
+	bool        ShowTestPopup(int a_button);  // devbench only: open the Settings popup of the n-th switch on the test page, once
 
 	// ------------------------------------------------------------------ DevBench.cpp: the settings and what was made, for a test bench
 	void OfferToDevBench();  // SKSE's post-load: inspect kind=relight and relight.control, when DevBench is loaded (optional)

@@ -22,6 +22,8 @@
 #include "Plugin.h"
 #include "StaffFired.h"
 
+#include <cstdint>
+
 namespace Plugin
 {
 	namespace
@@ -58,10 +60,25 @@ namespace Plugin
 			RE::NiPointer<RE::TESObjectREFR>        ref;
 			const RowRecipe*                        recipe{ nullptr };
 			std::vector<RE::NiPointer<RE::BSLight>> lights;
-			std::optional<RE::NiColor>              tint;            // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
-			std::uint32_t                           tintEpoch{ 0 };  // an art pick changed in the menu: the tint is read again
-			Fired                                   fired;           // the staff that fired it (KeepFired)
+			std::optional<RE::NiColor>              tint;                  // the art pick's color for this projectile, as its own light wears it (Brightness.cpp)
+			std::uint32_t                           tintEpoch{ 0 };        // an art pick changed in the menu: the tint is read again
+			Fired                                   fired;                 // the staff that fired it (KeepFired)
+			std::size_t                             shadowAt{ SIZE_MAX };  // the light added as a shadow light (her row on Community Shaders)
+			std::uint32_t                           shadowTryAt{ 0 };      // a shadow light the scene refused: the row is hung again from this frame
 		};
+
+		// the row pass's own frame count (a refused shadow light's retry)
+		std::uint32_t           gRowFrame = 0;
+		constexpr std::uint32_t kShadowRetryFrames = 60;
+
+		// her own row's middle light is a shadow light on Community Shaders while the Streams tick is on: Community Shaders' shadow
+		// system casts the stream's shadow (no carrier there)
+		[[nodiscard]] bool RowShadowWanted(RE::TESObjectREFR* a_ref)
+		{
+			auto*      proj = a_ref ? a_ref->As<RE::Projectile>() : nullptr;
+			const auto shooter = proj ? proj->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};
+			return ShadowSystem() && !AllLightsOff() && SpellShadowOn(SpellShadow::kStreams) && shooter && shooter->IsPlayerRef();
+		}
 		// a projectile parked while it flies, with the staff that fired it
 		struct Waiting
 		{
@@ -431,6 +448,8 @@ namespace Plugin
 			const auto most = isl ? kMostPerRow : static_cast<std::size_t>(BeamRow::PlainLights());
 			const auto want = BeamRow::Lay(proj->GetProjectileRuntimeData().range, static_cast<int>(most), recipe->second.reach, kRowHeight);
 			const auto n = (std::min)(want.size(), kMostRowLights - gLights);
+			// a change of the Streams tick while it flies, or a shadow light the scene refused, hangs the row again (UpdateRows)
+			const bool rowShadow = RowShadowWanted(a_ref);
 			Live       live{ RE::NiPointer<RE::NiAVObject>(node), RE::NiPointer<RE::TESObjectREFR>(a_ref), &recipe->second, {}, TintOf(base),
 				TintEpoch(), a_fired };
 			for (std::size_t i = 0; i < n; ++i) {
@@ -443,12 +462,31 @@ namespace Plugin
 				Dress(light, recipe->second.color, 0.0f, 1.0f, isl);  // dark until UpdateRows lays it out
 				light->local.translate = {};
 				light->local.scale = 1.0f;
-				if (auto* bs = LightKit::Hang(node, light, a_scene, 2.0f)) {
+				const bool shadowHere = rowShadow && i == n / 2;
+				auto*      bs = LightKit::Hang(node, light, a_scene, 2.0f, true, shadowHere);
+				// the scene refused the shadow light (its shadow room is full): a plain light takes the same spot, so the row keeps its
+				// middle; the shadow is asked for again once shadowTryAt comes (below)
+				if (!bs && shadowHere) {
+					if (auto* plain = LightKit::CloneLight()) {
+						plain->name = kRowName;
+						plain->fadeAmount = kMovingLightMark;
+						Dress(plain, recipe->second.color, 0.0f, 1.0f, isl);
+						plain->local.translate = {};
+						plain->local.scale = 1.0f;
+						bs = LightKit::Hang(node, plain, a_scene, 2.0f, true, false);
+					}
+				} else if (bs && shadowHere) {
+					live.shadowAt = live.lights.size();
+				}
+				if (bs) {
 					live.lights.emplace_back(bs);
 				}
 			}
 			if (live.lights.empty()) {
 				return false;
+			}
+			if (rowShadow && live.shadowAt >= live.lights.size()) {
+				live.shadowTryAt = gRowFrame + kShadowRetryFrames;
 			}
 			if (gMade < 6) {
 				SKSE::log::info("[ROW] {:08X} | {} light(s) along {:.0f} | reach target {:.0f} | fade {:.2f}", base->GetFormID(), live.lights.size(),
@@ -536,12 +574,20 @@ namespace Plugin
 				const auto  kind = flickers && PulseRealistic() ? LightKit::PulseKindOfSpell(spell) : Pulse::Kind::kNone;
 				const auto  seed = static_cast<std::uint32_t>(std::hash<const void*>{}(live.root.get()));
 				const float own = OptionStrengthOf(rec.option);  // its switch's own strength (1 for Projectile Lights, the streams' kind)
-				for (std::size_t i = 0; i < live.lights.size(); ++i) {
-					auto* light = live.lights[i] ? netimmerse_cast<RE::NiPointLight*>(live.lights[i]->light.get()) : nullptr;
+				// the shadow light keeps the middle spot of the layout as it is now, and the light that had that spot takes the shadow
+				// light's own: a row an impact cuts short keeps its shadow while it is lit
+				const std::size_t mid = row.size() / 2;
+				for (std::size_t li = 0; li < live.lights.size(); ++li) {
+					auto* light = live.lights[li] ? netimmerse_cast<RE::NiPointLight*>(live.lights[li]->light.get()) : nullptr;
 					if (!light) {
 						continue;
 					}
-					if (i >= row.size()) {  // a row cut so short it needs fewer: the spare lights rest dark at the hand
+					std::size_t i = li;
+					if (live.shadowAt < live.lights.size() && !row.empty()) {
+						i = li == live.shadowAt ? mid : li == mid ? live.shadowAt :
+						                                            li;
+					}
+					if (row.empty() || i >= row.size()) {  // a row cut so short it needs fewer: the spare lights rest dark at the hand
 						Dress(light, color, 0.0f, 1.0f, isl);
 						light->local.translate = {};
 						continue;
@@ -617,6 +663,7 @@ namespace Plugin
 		if (!gRowsAwake.load(std::memory_order_relaxed)) {
 			return;
 		}
+		++gRowFrame;
 		const LightKit::Cost::Pass pass{ 9, "rows" };
 		auto*                      scene = LightKit::Scene();
 		// main thread; swapped with the queue, so neither list's storage is made again each frame. Each id is looked up now: only a live
@@ -655,10 +702,21 @@ namespace Plugin
 		ForgetIf(scene, [](const Live& a_live) {
 			const bool  gone = !a_live.root->parent || !a_live.ref || a_live.ref->Get3D() != a_live.root.get();
 			const Fired fired = gone ? a_live.fired : KeepFired(a_live.ref.get(), a_live.fired);
-			const bool  off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
-			                  SpellRowOff(a_live.ref.get(), fired.staff);
+			// its shadow wanted and not there (the tick moved, or the scene refused it a while ago), or there and not wanted: hung again
+			const bool remake = !gone && gRowFrame >= a_live.shadowTryAt &&
+			                    RowShadowWanted(a_live.ref.get()) != (a_live.shadowAt < a_live.lights.size());
+			const bool off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
+			                 SpellRowOff(a_live.ref.get(), fired.staff) || remake;
+			// a row hung again only for its shadow goes to the front of the line, so the slots it gives back come straight back to it this
+			// same pass, never to an older row waiting for room
 			if (off && !gone) {
-				gParked.push_back({ a_live.ref, fired });
+				const bool onlyRemake = remake && RowsOn() && (a_live.recipe->option == kNone || OptionLit(a_live.recipe->option)) &&
+				                        !SpellRowOff(a_live.ref.get(), fired.staff);
+				if (onlyRemake) {
+					gParked.insert(gParked.begin(), { a_live.ref, fired });
+				} else {
+					gParked.push_back({ a_live.ref, fired });
+				}
 			}
 			return off;
 		});

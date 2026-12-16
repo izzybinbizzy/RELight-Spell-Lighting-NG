@@ -25,6 +25,7 @@
 #include "NatureKind.h"
 #include "Plugin.h"
 #include "StrangeRunes.h"
+#include "VibrantLights.h"
 
 #include <unordered_set>
 
@@ -62,6 +63,11 @@ namespace Plugin
 		std::size_t                                               gLit = 0, gAutoLit = 0;
 		std::map<std::string, Hand, std::less<>>                  gAutoHands;   // "auto r,g,b" -> its hand (stable: a map's nodes never move)
 		std::unordered_map<std::string, RE::TESObjectLIGH*>       gAutoCopies;  // the same key -> its light record
+		// each hand record in use -> its shadow twin (the same values with the omni shadow flag), made on the main thread in
+		// ApplyHandLights and read by the light hook under gLock: the game adds a light made from a record with a shadow flag as a
+		// shadow light (GenDynamic, Signatures 17610 +0x4AB)
+		std::unordered_map<const RE::TESObjectLIGH*, RE::TESObjectLIGH*> gShadowTwins;
+		bool                                                             gTwinsMissing{ false };  // a record in use has no twin (under gLock)
 
 		[[nodiscard]] bool AutoKey(std::string_view a_key) { return a_key.starts_with(kAutoPrefix); }
 
@@ -146,7 +152,9 @@ namespace Plugin
 		}
 
 		// vanilla MagicLightFrostHand01's shape (falloff 1, field of view 90, near clip 1) with the layer's color, reach and strength
-		void Fill(RE::TESObjectLIGH* a_light, const Hand& a_hand)
+		// a_extra: flags the record carries beyond the hand's own (a shadow twin's omni shadow), written in the same store, so a cast on
+		// another thread never reads the record without them
+		void Fill(RE::TESObjectLIGH* a_light, const Hand& a_hand, std::uint32_t a_extra = 0)
 		{
 			auto& d = a_light->data;
 			d.time = -1;
@@ -159,7 +167,7 @@ namespace Plugin
 			if (a_hand.inverseSquare) {
 				flags |= kLighInverseSquare;
 			}
-			d.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags);
+			d.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags | a_extra);
 			d.fallofExponent = 1.0f;
 			d.fov = 90.0f;
 			d.nearDistance = 1.0f;
@@ -338,7 +346,9 @@ namespace Plugin
 			return;
 		}
 		{
-			std::lock_guard l{ gLock };
+			// it gives an effect its own light back, and a cast reads an effect's light record: the records' lock first, as ApplyHandLights
+			std::unique_lock writing{ RecordsWriting() };
+			std::lock_guard  l{ gLock };
 			byPath = FindTargets(false);
 			n = gTargets.size();
 		}
@@ -391,9 +401,25 @@ namespace Plugin
 		ApplyHandLights(true);
 	}
 
+	std::size_t VibrantOption()
+	{
+		const auto& opts = Options();
+		const auto  it = std::ranges::find(opts, "Weapons - Vibrant Weapons EAE", &std::remove_cvref_t<decltype(opts)>::value_type::id);
+		return it == opts.end() ? kNone : static_cast<std::size_t>(it - opts.begin());
+	}
+
+	// our Vibrant Weapons EAE option is installed and lit (its switch, and Weapon lights): then the art is ours and theirs goes dark
+	bool VibrantOursLit()
+	{
+		const auto option = VibrantOption();
+		return option != kNone && OptionLit(option);
+	}
+
 	void FindStrangeRunes()
 	{
 		SKSE::log::info("Strange Runes: {} hand rune light(s) found", StrangeRunes::Find());
+		SKSE::log::info("Vibrant Weapons EAE - Enchantment Lights: {} light record(s) found", VibrantLights::Find());
+		SKSE::log::info("Vibrant Weapons EAE: {} art record(s) found", VibrantLights::FindArts());
 	}
 
 	void ApplyHandLights(bool a_log)
@@ -404,9 +430,13 @@ namespace Plugin
 		std::size_t lit = 0, given = 0;
 		// the runes' own light: back with the Strange Runes switch on, or with every light of ours off
 		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
+		// Vibrant Weapons EAE - Enchantment Lights' own lights: dark while our Vibrant Weapons EAE option lights that art, back otherwise
+		VibrantLights::Apply(!VibrantOursLit() || AllLightsOff());
 		ApplyEnbShaderLights();  // ENB Lights For Effect Shaders' light on FEC's bodies: back with its switch on, or with all ours off
 		{
-			std::lock_guard l{ gLock };
+			// first the records' write lock, then the hand lights' own: the cast hook takes them in that order too
+			std::unique_lock writing{ RecordsWriting() };
+			std::lock_guard  l{ gLock };
 			gInUse.clear();
 			const bool on = HandLightsOn() && !AllLightsOff() && !StrangeRunesHands();
 			for (auto& [key, copy] : gCopies) {
@@ -419,6 +449,22 @@ namespace Plugin
 			for (auto& [key, copy] : gAutoCopies) {
 				if (autoOn) {
 					gInUse[copy] = &gAutoHands.find(key)->second;
+				}
+			}
+			// with the shader mod's own shadows every record in use gets its twin in the values it wears now (made once and kept, like its record);
+			// elsewhere no cast reads a twin, so none is made. A twin that could not be made is counted: her hand keeps the carrier
+			gTwinsMissing = false;
+			if (ShadowSystem()) {
+				for (const auto& [copy, hand] : gInUse) {
+					auto& twin = gShadowTwins[copy];
+					if (!twin) {
+						twin = LightKit::NewForm<RE::TESObjectLIGH>();
+					}
+					if (twin) {
+						Fill(twin, *hand, static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kOmniShadow));
+					} else {
+						gTwinsMissing = true;
+					}
 				}
 			}
 			std::size_t autoLit = 0;
@@ -489,6 +535,27 @@ namespace Plugin
 			return std::filesystem::exists("Data/SKSE/Plugins/RELightSpellLightingNG/Bottled Shaders Shadows.ini", ec);
 		}();
 		return on;
+	}
+
+	std::shared_mutex& RecordsWriting()
+	{
+		static std::shared_mutex writing;
+		return writing;
+	}
+
+	RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light)
+	{
+		std::lock_guard l{ gLock };
+		const auto      it = a_light ? gShadowTwins.find(a_light) : gShadowTwins.end();
+		return it != gShadowTwins.end() && it->second ? it->second : a_light;
+	}
+
+	bool HerShadowsByShaders() { return ShadowSystem() && HandAndStaffShadows() && !AllLightsOff(); }
+
+	bool ShadowTwinsMissing()
+	{
+		std::lock_guard l{ gLock };
+		return gTwinsMissing;
 	}
 
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)

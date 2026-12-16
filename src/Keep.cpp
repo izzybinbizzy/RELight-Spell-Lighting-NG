@@ -80,7 +80,10 @@ namespace Plugin
 	{
 		if (a_light) {
 			RE::BSSpinLockGuard lock(gLock);
-			gKept.try_emplace(a_light, a_light);
+			if (gKept.try_emplace(a_light, a_light).second) {
+				// the lights kept before it are looked at again, so none whose end nothing announced piles up
+				gSweepFrames.store(kSweepFrames, std::memory_order_relaxed);
+			}
 		}
 	}
 
@@ -130,9 +133,10 @@ namespace Plugin
 				}
 			};
 			auto& lists = scene->GetRuntimeData();
+			// one lock over every list, so a light the queue moves into an active list between two reads is never read as gone
+			RE::BSSpinLockGuard queue(lists.lightQueueLock);
 			count(lists.activeLights, &KeptLights::Seen::entries);
 			count(lists.activeShadowLights, &KeptLights::Seen::entries);
-			RE::BSSpinLockGuard queue(lists.lightQueueLock);
 			count(lists.lightQueueRemove, &KeptLights::Seen::entries);
 			count(lists.lightQueueAdd, &KeptLights::Seen::elsewhere);
 			count(lists.unk190, &KeptLights::Seen::elsewhere);
@@ -215,9 +219,10 @@ namespace Plugin
 						}
 					}
 				};
+				// one lock over every list, so a light the queue moves into an active list between two reads is never missed
+				RE::BSSpinLockGuard queue(lists.lightQueueLock);
 				look(lists.activeLights, k.active);
 				look(lists.activeShadowLights, k.shadow);
-				RE::BSSpinLockGuard queue(lists.lightQueueLock);
 				look(lists.lightQueueAdd, k.queuedAdd);
 				look(lists.lightQueueRemove, k.queuedRemove);
 				look(lists.unk190, k.unnamed);

@@ -69,17 +69,19 @@ namespace Plugin
 			if (!(frozen && FecFrozenFadesOut()) && !(burning && FecBurningFadesOut())) {
 				return 1.0f;
 			}
+			// by alphaTimer, the clock the game draws the skin with: age is set anew each time the game sets the effect up, so a body already
+			// burned would light again
 			if (frozen) {
-				return std::clamp(1.0f - (shader->age - kFrozenHold) / kFecOut, 0.0f, 1.0f);
+				return std::clamp(1.0f - (shader->alphaTimer - kFrozenHold) / kFecOut, 0.0f, 1.0f);
 			}
 			// FEC times its own fire (2-5 s): the light ends with the effect; only a burn played with no end fades
 			if (shader->lifetime > 0.0f) {
 				return 1.0f;
 			}
 			if (charred || skeleton) {
-				return std::clamp(1.0f - (shader->age - (charred ? kCharredHold : kSkeletonHold)) / kSkinOut, 0.0f, 1.0f);
+				return std::clamp(1.0f - (shader->alphaTimer - (charred ? kCharredHold : kSkeletonHold)) / kSkinOut, 0.0f, 1.0f);
 			}
-			return std::clamp(1.0f - (shader->age - kBurningHold) / kBurningOut, 0.0f, 1.0f);
+			return std::clamp(1.0f - (shader->alphaTimer - kBurningHold) / kBurningOut, 0.0f, 1.0f);
 		}
 
 		struct Live
@@ -91,10 +93,25 @@ namespace Plugin
 			RE::NiPointer<RE::NiPointLight> light;
 			float                           written{ -1.0f }, wroteReach{ -1.0f };
 			bool                            seen{ false };
-			bool                            hers{ false };   // on the player: never counted under the cap
-			float                           distSq{ 0.0f };  // its actor's squared distance to her, this frame
-			float                           fec{ 1.0f };     // FEC's body fade, read off the live effect at the last walk
+			bool                            hers{ false };    // on the player: never counted under the cap
+			float                           distSq{ 0.0f };   // its actor's squared distance to her, this frame
+			float                           fec{ 1.0f };      // FEC's body fade, read off the live effect at the last walk
+			bool                            shadow{ false };  // asked for as a shadow light (ShadowFor at its making)
+			bool                            plain{ false };   // ... and refused: lit as a plain one, asked again at retryAt
+			std::uint64_t                   retryAt{ 0 };
 		};
+
+		// whether a glow is added as a shadow light: her Candlelight with the optional Bottled Shaders shadow download; on Community
+		// Shaders every glow on her while the Glows tick is on (Community Shaders' shadow system casts it; no carrier there)
+		[[nodiscard]] bool ShadowFor(bool a_hers, const Stream& a_body)
+		{
+			const bool candle = a_body.key == "lightspellactorfx";
+			if (!a_hers || !ShadowSystem()) {
+				return a_hers && ShadowPatch() && candle;
+			}
+			// VR: her body is not left out of the shadow of a light in it (ShadowCut.h), so only Candlelight's, which hangs clear of her, casts
+			return !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows) && (candle || !REL::Module::IsVR());
+		}
 
 		// past the cap a nearer glow takes the farthest one's place only when it is clearly nearer (3/4 of the distance), so two
 		// casters at about the same distance never trade places every frame
@@ -113,6 +130,8 @@ namespace Plugin
 		// an art whose light could not be made or registered: warned about once, tried again every kRetryUpdates updates while
 		// the art is still there (Held.cpp's retry - the scene may refuse a light for a while), forgotten when it is gone
 		constexpr std::uint64_t kRetryUpdates = 60;
+		// a glow the scene refused as a shadow light asks again after this many updates: one that takes its place may have gone
+		constexpr std::uint64_t kShadowRetry = 300;
 		std::uint64_t           gUpdate = 0;
 		struct Failed
 		{
@@ -294,9 +313,14 @@ namespace Plugin
 				const float       fade = body->fade * a_scale * t.fec * OptionStrengthOf(body->option);  // its switch's own strength too
 				const float       reach = body->radius * a_reachScale;
 				RE::NiPointLight* light = nullptr;
-				// her Candlelight casts a shadow with the optional Bottled Shaders shadow download
-				const bool shadow = hers && ShadowPatch() && body->key == "lightspellactorfx";
-				auto*      bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
+				const bool        shadow = ShadowFor(hers, *body);
+				auto*             bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, shadow);
+				// a scene that refuses a shadow light (its shadow lights all taken) still takes the plain one: the glow stays lit. The
+				// entry keeps the mode asked for, so it is not made again every update; it asks again after kShadowRetry updates
+				const bool refused = !bs && shadow;
+				if (refused) {
+					bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, light, false);
+				}
 				if (!bs) {
 					if (failed != gFailed.end()) {
 						failed->retryAt = gUpdate + kRetryUpdates;
@@ -311,7 +335,7 @@ namespace Plugin
 					gFailed.erase(failed);  // made at last: a later failure warns again
 				}
 				gLive.push_back(
-					{ art, body, t.node, RE::NiPointer<RE::BSLight>(bs), RE::NiPointer<RE::NiPointLight>(light), fade, reach, true, hers, t.distSq, t.fec });
+					{ art, body, t.node, RE::NiPointer<RE::BSLight>(bs), RE::NiPointer<RE::NiPointLight>(light), fade, reach, true, hers, t.distSq, t.fec, shadow, refused, gUpdate + kShadowRetry });
 				if (++gMade <= 16) {
 					SKSE::log::info("[BODY] {} | on {:08X} at {} | fade {:.2f} | radius {:.0f}", body->key, t.formId, node->name.c_str(), fade, reach);
 				}
@@ -457,9 +481,11 @@ namespace Plugin
 				return;
 			}
 			const float distSq = actor == player ? 0.0f : player->GetPosition().GetSquaredDistance(actor->GetPosition());
-			// already lit: kept, unless its node was rebuilt (a view switch, a new 3D) - then it is made again below
+			// already lit: kept, unless its node was rebuilt (a view switch, a new 3D) or its shadow setting moved - then it is made
+			// again below (MakeQueued takes the old one off first)
 			const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art == art; });
-			if (have != gLive.end() && have->node.get() == node && have->body == body) {
+			if (have != gLive.end() && have->node.get() == node && have->body == body && have->shadow == ShadowFor(actor == player, *body) &&
+				!(have->plain && gUpdate >= have->retryAt)) {
 				have->seen = true;
 				have->fec = fec;
 				have->distSq = distSq;

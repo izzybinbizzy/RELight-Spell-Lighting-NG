@@ -223,14 +223,55 @@ namespace
 		return HandMerge::KindByOwner(a_light, owner, ours);
 	}
 
+	// a body glow of ours that the shader mod casts itself (BodyLights.cpp ShadowFor)
+	[[nodiscard]] bool CastGlow(RE::NiPointLight* a_light)
+	{
+		const char* name = a_light->name.c_str();
+		return name && std::string_view(name) == "RSABody" && Plugin::ShadowSystem();
+	}
+
+	// a light the scene holds as a shadow light casts its own shadow (Community Shaders' system draws it): the carrier leaves it. Asked
+	// only for her own hand and spell lights while the carrier looks at them, under the scene's light lock (main thread)
+	bool CastsOwn(RE::NiPointLight* a_light)
+	{
+		auto* scene = LightKit::Scene();
+		if (!scene || !a_light) {
+			return false;
+		}
+		auto&                     lists = scene->GetRuntimeData();
+		const RE::BSSpinLockGuard guard(lists.lightQueueLock);
+		return std::ranges::any_of(lists.activeShadowLights, [a_light](const RE::NiPointer<RE::BSLight>& a_bs) { return a_bs && a_bs->light.get() == a_light; });
+	}
+
+	// on Community Shaders RE::Light's own three kinds are cast natively (NativeShadows.cpp): the carrier leaves every light of theirs of
+	// those kinds, cast or not, as it leaves a light that casts its own
+	bool CastsOwnOrNative(RE::NiPointLight* a_light)
+	{
+		return CastsOwn(a_light) || (Plugin::IsReLightLight(a_light) && Plugin::NativeShadowKind(SpellKindOf(a_light)));
+	}
+
 	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
-	// own: Dynamic, one per lit hand, or Anchored, one steady shadow from between them (HandMerge.h)
+	// own: Dynamic, one shadow that moves with her arms, or Anchored, one that holds its shape (HandMerge.h)
 	void PlaceHerShadow()
 	{
 		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
 		const bool                      off = Plugin::AllLightsOff();
 		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
+		if (Plugin::ShadowSystem()) {
+			// the shader mod's own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
+			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp); the carrier takes
+			// only a light that casts none of its own, judged by the scene's own list - a plain record's cast, one made before its twin, a
+			// refused registration - and joins those side by side (both hands, both sprays), the one way the menu shows here (Dynamic)
+			static constexpr HandMerge::Mod byShaders{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf, .castsOwn = CastsOwnOrNative, .castByShaders = true };
+			Plugin::PlaceNativeShadow(!off, off ? 0 : Plugin::SpellShadowKinds(), SpellKindOf);
+			HandMerge::gAnchored.store(false, std::memory_order_relaxed);
+			HandMerge::Carry(byShaders, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
+			return;
+		}
+		if (Plugin::NativeShadowPending()) {
+			Plugin::PlaceNativeShadow(false, 0, nullptr);  // its system was switched off since: what it still holds goes back to plain
+		}
 		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 
@@ -368,12 +409,25 @@ namespace
 		const RE::FormID budgetCaster = nearby && a_ref && a_ref->As<RE::Actor>() && !a_ref->IsPlayerRef() ? a_ref->GetFormID() : 0;
 		// our hand lights are made with the game's own function and never reach RE::Light, which would switch off
 		// a casting light it has no config for (an in-memory record can have none)
+		// the records' lock before the hand lookup, held through the record's read: a menu change writes the hand table and the
+		// records under it, so one cast takes its hand and its record from the same change (taken in the writer's order: this lock,
+		// then the hand table's own)
+		std::shared_lock    writing{ Plugin::RecordsWriting() };
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
-		RE::NiPointLight*   made = nullptr;
-		Plugin::Dressed     dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
+		if (!hand) {
+			writing.unlock();
+		}
+		RE::NiPointLight* made = nullptr;
+		Plugin::Dressed   dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
 		if (hand) {
-			// her shadow is cast by a light of our own that carries her hand lights (HandMerge.h, the player update)
-			made = netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
+			// her shadow: on Community Shaders her cast is made from the record's shadow twin, so the game adds her casting light as a
+			// shadow light and Community Shaders' own shadow system casts it (every other caster wears the plain record); elsewhere a
+			// light of our own carries her hand lights (HandMerge.h, the player update). The record is read at the cast: a change of the
+			// switch takes hold at her next cast
+			// the record is read whole under the lock taken above (ApplyHandLights writes under it, held alone)
+			auto* record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
+			made = netimmerse_cast<RE::NiPointLight*>(record->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
+			writing.unlock();
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
 		} else if (Plugin::IsOurLight(a_light)) {
@@ -721,8 +775,9 @@ namespace
 	{
 		static void thunk(T* a_this)
 		{
+			// a light of ours under the art is let go of: while we hold it the scene keeps it too
+			Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
 			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
-				Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
 				// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
 				LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
 			}
@@ -910,6 +965,7 @@ namespace
 		RefSet3D::Install();
 		REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
 		PlayerUpdate::func = vtbl.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::thunk);  // Actor::Update (CommonLib's Actor.cpp)
+		HandMerge::gBodyGlow = CastGlow;
 		HandMerge::Install();
 		EffectUpdate<RE::ShaderReferenceEffect>::Install();
 		EffectUpdate<RE::ModelReferenceEffect>::Install();

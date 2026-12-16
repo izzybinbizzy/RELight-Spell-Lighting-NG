@@ -237,6 +237,8 @@ namespace Plugin
 
 		// the file is there and was not read whole (locked, UTF-16, too big, cut short): the defaults this session, never written over
 		std::atomic_bool gUnread{ false };
+		// this session's read found no file of the new name (a first start, or only the old name's)
+		std::atomic_bool gAbsent{ false };
 		// every such read held only a few letters that are not UTF-8: its values are used
 		std::atomic_bool gDamaged{ false };
 
@@ -275,14 +277,13 @@ namespace Plugin
 			for (const auto& [id, v] : gOtherStrengths) {
 				text << id << "=" << v << "\n";
 			}
-			const std::string tmp = std::string(kPath) + ".tmp";
-			std::error_code   ec;
-			if (const int cause = SettingsFile::WriteText(tmp, text.str(), true); cause != 0) {
+			const int cause = SettingsFile::Save(kPath, text, gAbsent);
+			if (cause == EEXIST) {
+				gUnread = true;
+				SKSE::log::warn("settings: {} was made after the game started and was never read - it is left as it is, nothing is saved this session", kPath);
+			} else if (cause != 0) {
 				SKSE::log::warn("settings: {} could not be written ({})", kPath, SettingsFile::Cause(cause));
-			} else if (std::filesystem::rename(tmp, kPath, ec); ec) {
-				SKSE::log::warn("settings: {} could not be replaced ({})", kPath, ec.message());
 			}
-			std::filesystem::remove(tmp, ec);  // nothing left behind when the move failed
 		}
 	}
 
@@ -291,6 +292,7 @@ namespace Plugin
 
 	void LoadSettings(bool a_log)
 	{
+		SettingsFile::Reading reading{ gUnread };
 		gOtherSwitches.clear();
 		gOtherStrengths.clear();
 		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
@@ -298,6 +300,7 @@ namespace Plugin
 		// to be made - but not a damaged one: a new file saved from it would keep its damaged values' defaults and be read in its place
 		const auto from = Fade::SettingsText::ReadFrom(kPath, kOldPath);
 		const auto file = SettingsFile::Whole(from);
+		gAbsent = from != kPath || file.state == SettingsFile::State::kAbsent;
 		if (file.Unreadable()) {
 			static std::atomic_bool told{ false };
 			if (!told.exchange(true)) {
@@ -309,14 +312,14 @@ namespace Plugin
 				gDamaged = file.Damaged() && (!before || gDamaged);
 			}
 		}
-		std::istringstream       in(file.text);
+		auto                     in = SettingsFile::Lines(file.text);
 		std::string              line;
 		std::string              section;
 		std::size_t              read = 0;
 		std::vector<std::string> problems;
 		std::vector<std::string> unknown;  // each unknown section named once
 		bool                     picksRead = false, pulseRead = false, dynamicRead = false;
-		for (bool first = true; in && std::getline(in, line); first = false) {
+		for (bool first = true; std::getline(in, line); first = false) {
 			if (first && line.starts_with("\xEF\xBB\xBF")) {
 				line.erase(0, 3);  // a file saved "UTF-8 with BOM" would lose its first section
 			}
@@ -387,6 +390,7 @@ namespace Plugin
 				}
 			}
 		}
+		reading.Done();
 		// an unreadable file is not a file with no picks: nothing is carried over from the 2.5 install over it
 		if (!picksRead && !file.Unreadable()) {
 			CarryOldPicks(a_log);
@@ -760,7 +764,7 @@ namespace Plugin
 
 	bool EnbShaderActor(const RE::Actor* a_actor)
 	{
-		// its own ini: 0 the player, 1 and followers, 2 everyone (its default)
+		// its own ini: 0 the player (its default), 1 and followers, 2 or more everyone
 		static const int valid = EnbShaderLights::ValidActors();
 		return a_actor && (valid >= 2 || a_actor->IsPlayerRef() || (valid == 1 && a_actor->IsPlayerTeammate()));
 	}
