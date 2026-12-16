@@ -768,8 +768,9 @@ namespace
 	{
 		static void thunk(T* a_this)
 		{
+			// a light of ours under the art is let go of: while we hold it the scene keeps it too
+			Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
 			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
-				Plugin::NoteSweep(Plugin::SweepWhy::kArtDetach);
 				// the fading module puts a dimmed glow back while the effect is whole, and keeps no note of it past here
 				LightKit::Guarded("fading: effect shader detach", [a_this]() { Fade::BeforeShaderDetach(a_this); });
 			}

@@ -27,6 +27,7 @@
 
 #include "DataText.h"
 #include "Plugin.h"
+#include "VibrantLights.h"
 
 #include <unordered_set>
 
@@ -156,12 +157,18 @@ namespace Plugin
 			if (!lists) {
 				return;
 			}
-			lists->ForEachShaderEffect([](RE::ShaderReferenceEffect* a_effect) {
-				const auto opt = a_effect ? OptionOfShader(a_effect->effectData) : kNone;
-				auto*      root = opt != kNone ? EnchantRootOf(a_effect) : nullptr;
+			// a blade in Vibrant Weapons EAE's art is lit by its enchantment's shader as any other: that light answers to the Vibrant option
+			const auto vibrant = VibrantLights::Arts().empty() ? kNone : VibrantOption();
+			lists->ForEachShaderEffect([vibrant](RE::ShaderReferenceEffect* a_effect) {
+				const auto own = a_effect ? OptionOfShader(a_effect->effectData) : kNone;
+				auto       opt = own;
+				if (opt != kNone && vibrant != kNone && VibrantLights::OnBlade(skyrim_cast<RE::WeaponEnchantmentController*>(a_effect->controller))) {
+					opt = vibrant;
+				}
+				auto* root = opt != kNone ? EnchantRootOf(a_effect) : nullptr;
 				if (root) {
 					const auto* hue = LightKit::FleshFx::HueOf(a_effect->effectData);
-					const auto  kind = EnchantKindOf(a_effect, opt);
+					const auto  kind = EnchantKindOf(a_effect, own);  // an artifact in that art stays an artifact
 					std::size_t direct = 0;
 					std::size_t deeper = 0;
 					RE::BSVisit::TraverseScenegraphLights(root, [opt, hue, root, kind, &direct, &deeper](RE::NiPointLight* a_light) {
@@ -261,8 +268,8 @@ namespace Plugin
 			if (EnchantedWeaponsOn() || a_option >= opts.size() || !DataText::EnchantedOption(opts[a_option].name)) {
 				return false;
 			}
-			// a flesh spell's light on the body is no weapon's, whatever the hand holds
-			if (EnchantStrengthOf(a_light) == Strength::kGlows) {
+			// a flesh spell's light on the body is no weapon's, whatever the hand holds; an artifact's option keeps its light in any art
+			if (EnchantStrengthOf(a_light) != Strength::kEnchanted) {
 				return false;
 			}
 			auto*       ref = ReferenceOf(a_light);

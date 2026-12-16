@@ -87,13 +87,20 @@ namespace Plugin
 		bool                    gWaitingBody = false;
 		std::vector<RE::FormID> gFar;  // listed but out of the high process: nothing announces one coming near
 
-		// a far actor came near, or left: read only while one is listed
+		// a far actor came near or is gone, or another actor wearing a light of ours went far: nothing announces these. Read only while
+		// one is listed or lit
 		[[nodiscard]] bool FarChanged()
 		{
-			return std::ranges::any_of(gFar, [](RE::FormID a_id) {
+			const auto high = [](const RE::Actor* a_actor) {
+				const auto* process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
+				return process && process->InHighProcess();
+			};
+			return std::ranges::any_of(gFar, [&high](RE::FormID a_id) {
 				const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_id);
-				const auto* process = actor ? actor->GetActorRuntimeData().currentProcess : nullptr;
-				return !actor || (process && process->InHighProcess());
+				return !actor || high(actor);
+			}) || std::ranges::any_of(gLive, [&high](const Live& a_v) {
+				const auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_v.actor);
+				return !actor || (!actor->IsPlayerRef() && !high(actor));
 			});
 		}
 

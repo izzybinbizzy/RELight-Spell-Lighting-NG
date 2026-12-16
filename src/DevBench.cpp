@@ -99,8 +99,9 @@ namespace Plugin
 				{ "lastShift", step.lastShift.load(std::memory_order_relaxed) }, { "worstShift", step.worstShift.load(std::memory_order_relaxed) },
 				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
 				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
-				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "handsCut", step.cuts.load(std::memory_order_relaxed) },
-				{ "lastRoots", step.lastRoots.load(std::memory_order_relaxed) } };
+				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "armsFolded", step.folds.load(std::memory_order_relaxed) },
+				{ "bodiesCut", ShadowCut::gCuts.load(std::memory_order_relaxed) },
+				{ "lastRoots", ShadowCut::gLastRoots.load(std::memory_order_relaxed) } };
 			out["options"] = json::array();
 			for (const auto& o : Options()) {
 				out["options"].push_back({ { "id", o.id }, { "name", o.name }, { "switchable", o.switchable }, { "on", o.on.load() },

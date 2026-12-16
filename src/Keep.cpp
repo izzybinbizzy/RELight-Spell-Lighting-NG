@@ -80,7 +80,10 @@ namespace Plugin
 	{
 		if (a_light) {
 			RE::BSSpinLockGuard lock(gLock);
-			gKept.try_emplace(a_light, a_light);
+			if (gKept.try_emplace(a_light, a_light).second) {
+				// the lights kept before it are looked at again, so none whose end nothing announced piles up
+				gSweepFrames.store(kSweepFrames, std::memory_order_relaxed);
+			}
 		}
 	}
 

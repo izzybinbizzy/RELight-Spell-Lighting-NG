@@ -69,17 +69,19 @@ namespace Plugin
 			if (!(frozen && FecFrozenFadesOut()) && !(burning && FecBurningFadesOut())) {
 				return 1.0f;
 			}
+			// by alphaTimer, the clock the game draws the skin with: age is set anew each time the game sets the effect up, so a body already
+			// burned would light again
 			if (frozen) {
-				return std::clamp(1.0f - (shader->age - kFrozenHold) / kFecOut, 0.0f, 1.0f);
+				return std::clamp(1.0f - (shader->alphaTimer - kFrozenHold) / kFecOut, 0.0f, 1.0f);
 			}
 			// FEC times its own fire (2-5 s): the light ends with the effect; only a burn played with no end fades
 			if (shader->lifetime > 0.0f) {
 				return 1.0f;
 			}
 			if (charred || skeleton) {
-				return std::clamp(1.0f - (shader->age - (charred ? kCharredHold : kSkeletonHold)) / kSkinOut, 0.0f, 1.0f);
+				return std::clamp(1.0f - (shader->alphaTimer - (charred ? kCharredHold : kSkeletonHold)) / kSkinOut, 0.0f, 1.0f);
 			}
-			return std::clamp(1.0f - (shader->age - kBurningHold) / kBurningOut, 0.0f, 1.0f);
+			return std::clamp(1.0f - (shader->alphaTimer - kBurningHold) / kBurningOut, 0.0f, 1.0f);
 		}
 
 		struct Live

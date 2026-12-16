@@ -401,22 +401,25 @@ namespace Plugin
 		ApplyHandLights(true);
 	}
 
+	std::size_t VibrantOption()
+	{
+		const auto& opts = Options();
+		const auto  it = std::ranges::find(opts, "Weapons - Vibrant Weapons EAE", &std::remove_cvref_t<decltype(opts)>::value_type::id);
+		return it == opts.end() ? kNone : static_cast<std::size_t>(it - opts.begin());
+	}
+
 	// our Vibrant Weapons EAE option is installed and lit (its switch, and Weapon lights): then the art is ours and theirs goes dark
 	bool VibrantOursLit()
 	{
-		const auto& opts = Options();
-		for (std::size_t i = 0; i < opts.size(); ++i) {
-			if (opts[i].id == "Weapons - Vibrant Weapons EAE") {
-				return OptionLit(i);
-			}
-		}
-		return false;
+		const auto option = VibrantOption();
+		return option != kNone && OptionLit(option);
 	}
 
 	void FindStrangeRunes()
 	{
 		SKSE::log::info("Strange Runes: {} hand rune light(s) found", StrangeRunes::Find());
 		SKSE::log::info("Vibrant Weapons EAE - Enchantment Lights: {} light record(s) found", VibrantLights::Find());
+		SKSE::log::info("Vibrant Weapons EAE: {} art record(s) found", VibrantLights::FindArts());
 	}
 
 	void ApplyHandLights(bool a_log)
