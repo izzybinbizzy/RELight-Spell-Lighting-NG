@@ -223,6 +223,13 @@ namespace
 		return HandMerge::KindByOwner(a_light, owner, ours);
 	}
 
+	// a body glow of ours that the shader mod casts itself (BodyLights.cpp ShadowFor)
+	[[nodiscard]] bool CastGlow(RE::NiPointLight* a_light)
+	{
+		const char* name = a_light->name.c_str();
+		return name && std::string_view(name) == "RSABody" && Plugin::ShadowSystem();
+	}
+
 	// a light the scene holds as a shadow light casts its own shadow (Community Shaders' system draws it): the carrier leaves it. Asked
 	// only for her own hand and spell lights while the carrier looks at them, under the scene's light lock (main thread)
 	bool CastsOwn(RE::NiPointLight* a_light)
@@ -958,6 +965,7 @@ namespace
 		RefSet3D::Install();
 		REL::Relocation<std::uintptr_t> vtbl{ RE::PlayerCharacter::VTABLE[0] };
 		PlayerUpdate::func = vtbl.write_vfunc(REL::Relocate(0xAD, 0xAD, 0xAF), PlayerUpdate::thunk);  // Actor::Update (CommonLib's Actor.cpp)
+		HandMerge::gBodyGlow = CastGlow;
 		HandMerge::Install();
 		EffectUpdate<RE::ShaderReferenceEffect>::Install();
 		EffectUpdate<RE::ModelReferenceEffect>::Install();

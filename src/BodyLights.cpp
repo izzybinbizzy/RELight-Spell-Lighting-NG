@@ -105,7 +105,12 @@ namespace Plugin
 		// Shaders every glow on her while the Glows tick is on (Community Shaders' shadow system casts it; no carrier there)
 		[[nodiscard]] bool ShadowFor(bool a_hers, const Stream& a_body)
 		{
-			return a_hers && (ShadowSystem() ? !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows) : ShadowPatch() && a_body.key == "lightspellactorfx");
+			const bool candle = a_body.key == "lightspellactorfx";
+			if (!a_hers || !ShadowSystem()) {
+				return a_hers && ShadowPatch() && candle;
+			}
+			// VR: her body is not left out of the shadow of a light in it (ShadowCut.h), so only Candlelight's, which hangs clear of her, casts
+			return !AllLightsOff() && SpellShadowOn(SpellShadow::kGlows) && (candle || !REL::Module::IsVR());
 		}
 
 		// past the cap a nearer glow takes the farthest one's place only when it is clearly nearer (3/4 of the distance), so two
