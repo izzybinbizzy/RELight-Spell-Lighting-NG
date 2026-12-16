@@ -215,13 +215,14 @@ namespace Plugin
 		// keeps each switch's popup apart
 		// the test window's ask (DevBench relight.control settingspopup): open the popup of the n-th Settings button drawn, once
 		std::atomic_int gTestPopup{ -1 };
+		bool            gInTestWindow = false;  // the render thread's: that window is being drawn
 		int             gButtonsSeen = 0;
 
 		template <class F>
 		void SettingsButton(F&& a_sliders)
 		{
 			ImGuiMCP::SameLine(0.0f, 24.0f);
-			const int  wanted = gTestPopup.load();
+			const int  wanted = gInTestWindow ? gTestPopup.load() : -1;
 			const bool asked = wanted >= 0 && gButtonsSeen++ == wanted;
 			if (ImGuiMCP::SmallButton(T("Settings")) || asked) {
 				if (asked) {
@@ -1027,7 +1028,7 @@ namespace Plugin
 			DrawUnreadNotice();
 			GlowHeading("Spell Shadows", Icon::kBulb);
 			// Illuminated's same two settings: her hand and staff lights cast a shadow through lights of our own, on every lighting;
-			// the hand shadow style: Dynamic, a shadow from each lit hand, or Anchored, one steady shadow from between them
+			// the hand shadow style: Dynamic, a shadow that moves with the arms, or Anchored, one that holds its shape
 			bool herShadows = HandAndStaffShadows();
 			if (ImGuiMCP::Checkbox(T("Hand and staff shadows"), &herShadows)) {
 				SetHandAndStaffShadows(herShadows);
@@ -1038,9 +1039,9 @@ namespace Plugin
 							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
 
 			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
-			const std::vector<const char*> styleTips{ T("A light in each hand: each hand casts its own shadow, and both move with the arms, as two lamps would."),
+			const std::vector<const char*> styleTips{ T("One shadow from the light in the hands. It moves with the arms, as a lamp held in them would."),
 				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
-			// where the shader mod's own shadow system casts each hand's shadow: Dynamic only, the style cannot change it there
+			// where the shader mod's own shadow system casts the hands' shadow: Dynamic only, the style cannot change it there
 			const bool csStyle = ShadowSystem();
 			int        handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
 			ImGuiMCP::BeginDisabled(!herShadows || csStyle);
@@ -1107,15 +1108,19 @@ namespace Plugin
 			if (ImGuiMCP::Begin("RELight (test)", nullptr, ImGuiMCP::ImGuiWindowFlags_NoCollapse) && page >= 0 &&
 				static_cast<std::size_t>(page) < kTestPages.size()) {
 				// guarded inside Begin / End, so a throw never leaves the window open on ImGui's stack
+				gInTestWindow = true;
 				LightKit::Guarded("menu: test window", kTestPages[static_cast<std::size_t>(page)].second);
+				gInTestWindow = false;
 			}
 			ImGuiMCP::End();
 		}
 	}
 
-	void ShowTestPopup(int a_button)
+	bool ShowTestPopup(int a_button)
 	{
-		gTestPopup = a_button < 0 ? -1 : a_button;
+		const bool open = gTestWindow && gTestPage.load() >= 0;
+		gTestPopup = open && a_button >= 0 ? a_button : -1;
+		return open;
 	}
 
 	std::string ShowTestPage(int a_page)

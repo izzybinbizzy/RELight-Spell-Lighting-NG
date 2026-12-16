@@ -547,7 +547,7 @@ namespace Plugin
 	void        RegisterMenu();
 	void        RegisterMenuTail();           // after the fading module's pages: Performance (the testing DLL's Diagnostics last)
 	std::string ShowTestPage(int a_page);     // devbench only, never saved: a menu page in a window of its own (-1 closes)
-	void        ShowTestPopup(int a_button);  // devbench only: open the Settings popup of the n-th switch on the test page, once
+	bool        ShowTestPopup(int a_button);  // devbench only: open the Settings popup of the n-th switch on the test page, once
 
 	// ------------------------------------------------------------------ DevBench.cpp: the settings and what was made, for a test bench
 	void OfferToDevBench();  // SKSE's post-load: inspect kind=relight and relight.control, when DevBench is loaded (optional)

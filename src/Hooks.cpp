@@ -251,7 +251,7 @@ namespace
 	}
 
 	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
-	// own: Dynamic, one per lit hand, or Anchored, one steady shadow from between them (HandMerge.h)
+	// own: Dynamic, one shadow that moves with her arms, or Anchored, one that holds its shape (HandMerge.h)
 	void PlaceHerShadow()
 	{
 		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
@@ -262,8 +262,8 @@ namespace
 			// the shader mod's own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
 			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp); the carrier takes
 			// only a light that casts none of its own, judged by the scene's own list - a plain record's cast, one made before its twin, a
-			// refused registration - and casts it the one way the menu shows here (Dynamic)
-			static constexpr HandMerge::Mod byShaders{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf, .castsOwn = CastsOwnOrNative };
+			// refused registration - and joins those side by side (both hands, both sprays), the one way the menu shows here (Dynamic)
+			static constexpr HandMerge::Mod byShaders{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf, .castsOwn = CastsOwnOrNative, .castByShaders = true };
 			Plugin::PlaceNativeShadow(!off, off ? 0 : Plugin::SpellShadowKinds(), SpellKindOf);
 			HandMerge::gAnchored.store(false, std::memory_order_relaxed);
 			HandMerge::Carry(byShaders, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
