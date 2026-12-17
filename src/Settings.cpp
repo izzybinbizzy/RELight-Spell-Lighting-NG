@@ -296,8 +296,8 @@ namespace Plugin
 		gOtherSwitches.clear();
 		gOtherStrengths.clear();
 		// a file that is there and could not be read whole keeps the defaults for this session (a damaged one its own values) and is
-		// never written over; the 2.5-name file is never written at all, so one of those that cannot be read leaves the new file free
-		// to be made - but not a damaged one: a new file saved from it would keep its damaged values' defaults and be read in its place
+		// never written over. One of the 2.5 name too: a new file saved now would hold defaults and be read in its place once the old
+		// one is repaired
 		const auto from = Fade::SettingsText::ReadFrom(kPath, kOldPath);
 		const auto file = SettingsFile::Whole(from);
 		gAbsent = from != kPath || file.state == SettingsFile::State::kAbsent;
@@ -307,10 +307,8 @@ namespace Plugin
 				SKSE::log::warn("settings: {} is there but {}: {} this session and the file is left as it is", from, file.why,
 					file.Damaged() ? "its values are used" : "the defaults are used");
 			}
-			if (from == kPath || file.Damaged()) {
-				const bool before = gUnread.exchange(true);
-				gDamaged = file.Damaged() && (!before || gDamaged);
-			}
+			const bool before = gUnread.exchange(true);
+			gDamaged = file.Damaged() && (!before || gDamaged);
 		}
 		auto                     in = SettingsFile::Lines(file.text);
 		std::string              line;

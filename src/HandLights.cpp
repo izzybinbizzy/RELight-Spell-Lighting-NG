@@ -574,6 +574,9 @@ namespace Plugin
 		const auto&              key = handKey ? *handKey : *autoKey;
 		const RE::EffectSetting* found = nullptr;
 		if (actor) {
+			// read off the main thread where the game makes the light there: the answer is the record that very call goes on with, so it cannot
+			// wait for a task. A caster lives as long as its actor and a spell is a form, never freed while the game runs; a spell changed
+			// in that moment gives the old or the new record, both whole
 			// the hand this light is made at before any other: two spells of one key may each have a light of their own
 			const auto&       casters = actor->GetActorRuntimeData().magicCasters;
 			const std::size_t own = !a_left ? std::size(casters) : (*a_left ? RE::Actor::SlotTypes::kLeftHand : RE::Actor::SlotTypes::kRightHand);
