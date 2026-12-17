@@ -558,6 +558,37 @@ namespace Plugin
 		return gTwinsMissing;
 	}
 
+	std::optional<RE::TESObjectLIGH*> RecordAfterSwitch(const RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_caster)
+	{
+		auto*           actor = a_light && a_caster ? a_caster->As<RE::Actor>() : nullptr;
+		std::lock_guard l{ gLock };
+		const auto      keyIn = [a_light](const auto& a_copies) -> const std::string* {
+			const auto it = std::ranges::find_if(a_copies, [a_light](const auto& a_kv) { return a_kv.second == a_light; });
+			return it != a_copies.end() ? &it->first : nullptr;
+		};
+		const auto* handKey = a_light ? keyIn(gCopies) : nullptr;
+		const auto* autoKey = a_light && !handKey ? keyIn(gAutoCopies) : nullptr;
+		if (!handKey && !autoKey) {
+			return std::nullopt;
+		}
+		const auto& key = handKey ? *handKey : *autoKey;
+		if (actor) {
+			for (const auto* caster : actor->GetActorRuntimeData().magicCasters) {
+				const auto* spell = caster ? caster->currentSpell : nullptr;
+				if (!spell) {
+					continue;
+				}
+				for (const auto* effect : spell->effects) {
+					const auto* base = effect ? effect->baseEffect : nullptr;
+					if (base && std::ranges::any_of(gTargets, [&](const Target& a_t) { return a_t.effect == base && a_t.automatic == !handKey && a_t.key == key; })) {
+						return base->data.light;
+					}
+				}
+			}
+		}
+		return nullptr;
+	}
+
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)
 	{
 		if (!a_light) {

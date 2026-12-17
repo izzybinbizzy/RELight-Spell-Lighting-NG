@@ -59,6 +59,7 @@ namespace Plugin
 			std::array<float, 3>       phase{};
 			RE::NiColor                baseDiffuse{};  // the color RE::Light (or the hand light) last gave it
 			RE::NiColor                wroteDiffuse{ -1.0f, -1.0f, -1.0f };
+			std::uint32_t              walked{ 0 };  // the frame this pass last took it: a promoted light can sit in both of the scene's lists
 		};
 
 		[[nodiscard]] bool SameColor(const RE::NiColor& a, const RE::NiColor& b) noexcept
@@ -498,6 +499,10 @@ namespace Plugin
 			} else if (it->second.tintEpoch != epoch && it->second.from) {
 				it->second.tint = TintOf(it->second.from);
 				it->second.tintEpoch = epoch;
+			}
+			// in both lists: taken once, or its flicker would run at twice its speed
+			if (std::exchange(it->second.walked, gFrame) == gFrame) {
+				return;
 			}
 			if (it->second.spray) {
 				const auto* ref = ReferenceOf(niLight);

@@ -414,6 +414,17 @@ namespace
 		// then the hand table's own)
 		std::shared_lock    writing{ Plugin::RecordsWriting() };
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
+		// a cast that read our record in the moment a menu change took it back: it goes on with the record its effect has now, or with no
+		// light when the effect has none
+		if (!hand) {
+			if (const auto now = Plugin::RecordAfterSwitch(a_light, a_ref)) {
+				a_light = *now;
+				if (!a_light) {
+					return nullptr;
+				}
+				hand = Plugin::HandOfLight(a_light);
+			}
+		}
 		if (!hand) {
 			writing.unlock();
 		}

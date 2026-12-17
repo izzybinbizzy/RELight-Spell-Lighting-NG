@@ -36,9 +36,8 @@ namespace Plugin
 		void SetColor(RE::TESObjectLIGH* a_copy, const RE::NiColor& a_color)
 		{
 			const auto byte = [](float a_v) { return static_cast<std::uint8_t>(std::clamp(std::lround(a_v * 255.0f), 0L, 255L)); };
-			a_copy->data.color.red = byte(a_color.red);
-			a_copy->data.color.green = byte(a_color.green);
-			a_copy->data.color.blue = byte(a_color.blue);
+			// written whole: a cast meanwhile never takes half of one color and half of another
+			a_copy->data.color = RE::Color{ byte(a_color.red), byte(a_color.green), byte(a_color.blue), a_copy->data.color.alpha };
 		}
 
 		void ApplyHandColor(const HandColored& a_h)

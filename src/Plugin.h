@@ -223,18 +223,21 @@ namespace Plugin
 		float radius{ -1.0f };
 		float cutoff{ -1.0f };  // -1: not an inverse-square light
 	};
-	void                      MakeHandLights();                                                             // once, after the data and the settings are read
-	void                      RefindHandLights();                                                           // when a save loads: casting art may have changed
-	void                      ApplyHandLights(bool a_log);                                                  // after any switch that decides who lights a hand
-	[[nodiscard]] const Hand* HandOfLight(const RE::TESObjectLIGH* a_light);                                // nullptr unless it is one of ours, in use
-	Dressed                   DressHandLight(RE::NiLight* a_light, const Hand& a_hand);                     // -> what it wrote (fade -1: no light)
-	void                      NoteHandLight(RE::NiLight* a_light, const std::string& a_key, int a_nature);  // a lit hand light, so a menu change reaches it (main thread)
-	[[nodiscard]] std::size_t HandOptionOf(const std::string& a_key);                                       // the option whose layer lights that hand now (kNone: none)
-	[[nodiscard]] int         NatureOfHand(const RE::Actor* a_actor, bool a_left);                          // the kind of the spell in that hand (NatureKind.h index), -1 for none
-	[[nodiscard]] bool        HandLightHeldOut(const RE::NiLight* a_light);                                 // put out by a switch until the next cast
-	[[nodiscard]] std::size_t HandLightsMade();
-	[[nodiscard]] std::size_t HandEffects();
-	[[nodiscard]] std::size_t AutoHandEffects();  // spells lit by an automatic hand light now
+	void                      MakeHandLights();                               // once, after the data and the settings are read
+	void                      RefindHandLights();                             // when a save loads: casting art may have changed
+	void                      ApplyHandLights(bool a_log);                    // after any switch that decides who lights a hand
+	[[nodiscard]] const Hand* HandOfLight(const RE::TESObjectLIGH* a_light);  // nullptr unless it is one of ours, in use
+	// a record of ours that no hand wears any more (a menu change between the cast's read of it and its light): the record the
+	// caster's effect has now, null when it has none or is not found; nothing for a record that was never a hand's (HandLights.cpp)
+	[[nodiscard]] std::optional<RE::TESObjectLIGH*> RecordAfterSwitch(const RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_caster);
+	Dressed                                         DressHandLight(RE::NiLight* a_light, const Hand& a_hand);                     // -> what it wrote (fade -1: no light)
+	void                                            NoteHandLight(RE::NiLight* a_light, const std::string& a_key, int a_nature);  // a lit hand light, so a menu change reaches it (main thread)
+	[[nodiscard]] std::size_t                       HandOptionOf(const std::string& a_key);                                       // the option whose layer lights that hand now (kNone: none)
+	[[nodiscard]] int                               NatureOfHand(const RE::Actor* a_actor, bool a_left);                          // the kind of the spell in that hand (NatureKind.h index), -1 for none
+	[[nodiscard]] bool                              HandLightHeldOut(const RE::NiLight* a_light);                                 // put out by a switch until the next cast
+	[[nodiscard]] std::size_t                       HandLightsMade();
+	[[nodiscard]] std::size_t                       HandEffects();
+	[[nodiscard]] std::size_t                       AutoHandEffects();  // spells lit by an automatic hand light now
 
 	// ------------------------------------------------------------------ Settings.cpp: the settings file
 	void                      LoadSettings(bool a_log = true);  // a_log false: the quiet early read before the data (main.cpp)
@@ -497,7 +500,7 @@ namespace Plugin
 	void               HoldNativeShadowForLoad();                               // a save is loading: a light off the scene waits for its outcome
 	void               RestoreNativeShadow();                                   // the save did not load: that light goes back
 	void               DropNativeShadow();                                      // a game loaded: nothing given back
-	void               NoteLoadingScreen() noexcept;                            // a loading screen ended (any thread): forgotten next update
+	void               NoteLoadingScreen(bool a_opened) noexcept;               // a loading screen ended (any thread): forgotten next update
 	[[nodiscard]] bool NativeShadowPending() noexcept;                          // a light is held as a native shadow, or on its way to or from one
 	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
 	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind

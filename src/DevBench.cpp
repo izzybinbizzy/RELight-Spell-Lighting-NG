@@ -100,6 +100,7 @@ namespace Plugin
 				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
 				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
 				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "armsFolded", step.folds.load(std::memory_order_relaxed) },
+				{ "leftLit", step.leftLit.load(std::memory_order_relaxed) },
 				{ "bodiesCut", ShadowCut::gCuts.load(std::memory_order_relaxed) },
 				{ "lastRoots", ShadowCut::gLastRoots.load(std::memory_order_relaxed) } };
 			out["options"] = json::array();
@@ -190,7 +191,8 @@ namespace Plugin
 				}
 			}
 			DevBenchGlue::Emit("relight.settingChanged", [&] { return json{ { "key", found }, { "value", now } }; });
-			return json{ { "ok", true }, { "key", found }, { "value", now }, { "note", "applied to the lights at the next frame" } };
+			return json{ { "ok", true }, { "key", found }, { "value", now }, { "saved", SettingsUnread() ? "no: the settings file was not read whole, so nothing is saved this session" : "queued with the change" },
+				{ "note", "applied to the lights at the next frame" } };
 		}
 
 		// the refusal after a throw, and a fixed one when even that cannot be built (no memory): nothing leaves through DevBench
