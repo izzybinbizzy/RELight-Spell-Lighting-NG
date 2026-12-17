@@ -527,17 +527,15 @@ namespace Plugin
 			const auto from = Fade::SettingsText::ReadFrom(kPresetsPath, kOldPresetsPath);
 			const auto file = SettingsFile::Whole(from);
 			gPresetsAbsent = from != kPresetsPath || file.state == SettingsFile::State::kAbsent;
-			// the 2.5-name file is never written: only the new one held unread, or a damaged one of either name (a new file saved from it
-			// would drop its damaged presets and be read in its place), keeps this session's presets from being saved
-			if (file.Unreadable() && (from == kPresetsPath || file.Damaged())) {
+			// one of either name that was not read whole keeps this session's presets from being saved: a new file saved now would lack its
+			// presets and be read in its place once it is repaired
+			if (file.Unreadable()) {
 				const bool before = gPresetsUnread.exchange(true);
 				gPresetsDamaged = file.Damaged() && (!before || gPresetsDamaged);
 				if (!before) {
 					SKSE::log::warn("presets: {} is there but {}: {}no preset is saved this session and the file is left as it is", from,
 						file.why, file.Damaged() ? "its presets are read, but " : "");
 				}
-			} else if (file.Unreadable()) {
-				SKSE::log::warn("presets: {} is there but {}: its presets are not read", from, file.why);
 			}
 			auto        in = SettingsFile::Lines(file.text);
 			std::string line;
@@ -1129,7 +1127,10 @@ namespace Plugin
 			return {};
 		}
 		const bool open = a_page >= 0 && static_cast<std::size_t>(a_page) < kTestPages.size();
-		gTestPage = open ? a_page : -1;
+		const int  next = open ? a_page : -1;
+		if (gTestPage.exchange(next) != next) {
+			gTestPopup = -1;  // one asked for on the page before is never opened on another; on the same page it stands
+		}
 		gTestWindow->IsOpen = open;
 		return open ? std::string(kTestPages[static_cast<std::size_t>(a_page)].first) : std::string("closed");
 	}

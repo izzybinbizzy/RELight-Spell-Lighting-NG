@@ -16,12 +16,13 @@ namespace Plugin
 	{
 		// a loading screen takes every light out of the scene's lists and a light of ours is not put back: kept, it lights nothing, and what it
 		// lit keeps drawing it. So each is let go on the main thread and the passes make it again (Dynamic Wards' way). A sink only queues this
-		void AfterLoadingScreen()
+		// a_sceneKept: no new scene, only a save that did not load
+		void AfterLoadingScreen(bool a_sceneKept = false)
 		{
-			// its own guard: a failed look costs only the answer, never the lights made again below. Switched off, nothing takes the native
-			// shadow's update any more, and this loading screen has emptied the scene's lists, so what it held is let go here
-			LightKit::Guarded("shadow system look", []() {
-				if (ReadShadowSystemAgain()) {
+			// its own guard: a failed look costs only the answer, never the lights made again below. Switched off, a loading screen has emptied
+			// the scene's lists, so what the native shadow held is let go here; in a scene that was kept the player update puts it back plain
+			LightKit::Guarded("shadow system look", [a_sceneKept]() {
+				if (ReadShadowSystemAgain() && !a_sceneKept) {
 					DropNativeShadow();
 				}
 			});
@@ -45,22 +46,33 @@ namespace Plugin
 			}
 		}
 
+		// the shader mod's own window sends no event of the game as it closes: her next draw, cast or swing and her cell change ask too. Any
+		// thread: only queued
+		void AskShadows()
+		{
+			if (ShadowSystem()) {
+				if (auto* tasks = SKSE::GetTaskInterface()) {
+					tasks->AddTask([]() { LightKit::Guarded("shader settings", []() { AfterMenu(); }); });
+				}
+			}
+		}
+
 		class LoadingWatch final : public RE::BSTEventSink<RE::MenuOpenCloseEvent>
 		{
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::MenuOpenCloseEvent* a_event, RE::BSTEventSource<RE::MenuOpenCloseEvent>*) override
 			{
 				LightKit::Guarded("loading screen event", [a_event]() {
-					if (a_event && !a_event->opening && std::string_view(a_event->menuName.c_str()) == RE::LoadingMenu::MENU_NAME) {
+					if (a_event && a_event->opening && std::string_view(a_event->menuName.c_str()) == RE::LoadingMenu::MENU_NAME) {
+						NoteLoadingScreen(true);
+					} else if (a_event && !a_event->opening && std::string_view(a_event->menuName.c_str()) == RE::LoadingMenu::MENU_NAME) {
 						// the light cast natively is forgotten by the very next player update, ahead of any task queued here
-						NoteLoadingScreen();
+						NoteLoadingScreen(false);
 						if (auto* tasks = SKSE::GetTaskInterface()) {
 							tasks->AddTask([]() { LightKit::Guarded("loading screen ended", []() { AfterLoadingScreen(); }); });
 						}
-					} else if (a_event && !a_event->opening && ShadowSystem()) {
-						if (auto* tasks = SKSE::GetTaskInterface()) {
-							tasks->AddTask([]() { LightKit::Guarded("menu closed", []() { AfterMenu(); }); });
-						}
+					} else if (a_event && !a_event->opening) {
+						AskShadows();
 					}
 				});
 				return RE::BSEventNotifyControl::kContinue;
@@ -77,6 +89,7 @@ namespace Plugin
 					using T = SKSE::ActionEvent::Type;
 					const auto type = a_event && a_event->actor ? a_event->type.get() : T::kWeaponSwing;
 					if (a_event && a_event->actor && a_event->actor->GetFormID() == 0x14) {
+						AskShadows();
 						NoteSheathedGlow();  // her draws and sheathes on VR, where her slot 0xA6 is not hooked (SheathedGlow.cpp)
 						if (REL::Module::IsVR()) {
 							NoteArtStarted();  // and her body art culled while her hands were down (BodyLights.cpp)
@@ -132,6 +145,7 @@ namespace Plugin
 			RE::BSEventNotifyControl ProcessEvent(const RE::BGSActorCellEvent* a_event, RE::BSTEventSource<RE::BGSActorCellEvent>*) override
 			{
 				if (a_event && a_event->flags.get() == RE::BGSActorCellEvent::CellFlag::kEnter) {
+					LightKit::Guarded("her cell", []() { AskShadows(); });
 					WatchWeaponLights();
 					NoteOptionsLook();
 					NoteArtStarted();  // an art left behind comes back with its cell, with no start of its own
@@ -237,7 +251,7 @@ namespace Plugin
 	void RenewAfterFailedLoad()
 	{
 		LightKit::Guarded("native shadow after a failed load", []() { RestoreNativeShadow(); });
-		AfterLoadingScreen();
+		AfterLoadingScreen(true);
 		Fade::WakeHands();
 	}
 

@@ -277,6 +277,37 @@ namespace Plugin
 			gLive.erase(it);
 		}
 
+		// the row's middle light made anew as a shadow light, or its shadow light as a plain one, while the rest shine on: the old one goes
+		// only once the new one is in the scene. Refused or not made, the row stays as it is and is asked again later
+		void SwapRowShadow(Live& a_live, RE::ShadowSceneNode* a_scene, bool a_shadow)
+		{
+			a_live.shadowTryAt = gRowFrame + kShadowRetryFrames;
+			auto*      node = a_live.root ? a_live.root->AsNode() : nullptr;
+			const auto at = a_shadow ? a_live.lights.size() / 2 : a_live.shadowAt;
+			auto*      light = node && at < a_live.lights.size() ? LightKit::CloneLight() : nullptr;
+			if (!light) {
+				return;
+			}
+			light->name = kRowName;
+			light->fadeAmount = kMovingLightMark;
+			Dress(light, a_live.recipe->color, 0.0f, 1.0f, InverseSquare());  // dark until UpdateRows lays it out
+			light->local.translate = {};
+			light->local.scale = 1.0f;
+			auto* bs = LightKit::Hang(node, light, a_scene, 2.0f, true, a_shadow);
+			if (!bs) {
+				return;
+			}
+			if (auto& old = a_live.lights[at]) {
+				LightKit::TakeOff(a_scene, old);
+				if (auto* was = old->light.get(); was && was->parent) {
+					was->parent->DetachChild(was);
+				}
+			}
+			a_live.lights[at].reset(bs);
+			a_live.shadowAt = a_shadow ? at : SIZE_MAX;
+			a_live.shadowTryAt = 0;
+		}
+
 		// every live 3D a test picks, let go: all collected first, as Forget erases from gLive
 		template <class Pick>
 		void ForgetIf(RE::ShadowSceneNode* a_scene, Pick a_pick)
@@ -702,24 +733,21 @@ namespace Plugin
 		ForgetIf(scene, [](const Live& a_live) {
 			const bool  gone = !a_live.root->parent || !a_live.ref || a_live.ref->Get3D() != a_live.root.get();
 			const Fired fired = gone ? a_live.fired : KeepFired(a_live.ref.get(), a_live.fired);
-			// its shadow wanted and not there (the tick moved, or the scene refused it a while ago), or there and not wanted: hung again
-			const bool remake = !gone && gRowFrame >= a_live.shadowTryAt &&
-			                    RowShadowWanted(a_live.ref.get()) != (a_live.shadowAt < a_live.lights.size());
-			const bool off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
-			                 SpellRowOff(a_live.ref.get(), fired.staff) || remake;
-			// a row hung again only for its shadow goes to the front of the line, so the slots it gives back come straight back to it this
-			// same pass, never to an older row waiting for room
+			const bool  off = gone || !RowsOn() || (a_live.recipe->option != kNone && !OptionLit(a_live.recipe->option)) ||
+			                  SpellRowOff(a_live.ref.get(), fired.staff);
 			if (off && !gone) {
-				const bool onlyRemake = remake && RowsOn() && (a_live.recipe->option == kNone || OptionLit(a_live.recipe->option)) &&
-				                        !SpellRowOff(a_live.ref.get(), fired.staff);
-				if (onlyRemake) {
-					gParked.insert(gParked.begin(), { a_live.ref, fired });
-				} else {
-					gParked.push_back({ a_live.ref, fired });
-				}
+				gParked.push_back({ a_live.ref, fired });
 			}
 			return off;
 		});
+		// its shadow wanted and not there (the tick moved, or the scene refused it a while ago), or there and not wanted
+		if (scene) {
+			for (auto& [root, live] : gLive) {
+				if (const bool want = RowShadowWanted(live.ref.get()); gRowFrame >= live.shadowTryAt && want != (live.shadowAt < live.lights.size())) {
+					SwapRowShadow(live, scene, want);
+				}
+			}
+		}
 		if (!on || !scene) {
 			for (const auto& ref : queued) {
 				gParked.push_back({ ref, KeepFired(ref.get(), {}) });  // kept: tried again once rows are on and the scene is there

@@ -176,26 +176,57 @@ namespace
 
 	using MagicLightFn = RE::NiPointLight*(RE::TESObjectLIGH*, RE::TESObjectREFR*, RE::NiNode*, bool, bool, bool);
 
+	// a node named for the billboard it is (the shock hand art's BillboardHelperHACK): it turns with the view
+	[[nodiscard]] bool IsBillboard(const RE::NiAVObject* a_node)
+	{
+		const char* name = a_node ? a_node->name.c_str() : nullptr;
+		return name && std::string_view(name).contains("Billboard");
+	}
+
 	// On Community Shaders a hand light sits out from the palm, where Illuminated's does. Only the fresh light's own fields are
-	// written (this runs on loader and job threads). Under a billboard, which turns with the view, it stays put; VR's hand frame is unmeasured.
+	// written (this runs on loader and job threads). It is measured from the node the light hangs on, an AttachLight inside the hand
+	// art or the magic node itself; a billboard counts as if it did not turn (OffTheBillboard); VR's hand frame is unmeasured.
 	void OutOfThePalm(RE::NiPointLight* a_light, const RE::NiNode* a_node)
 	{
 		if (!a_light || !a_node || !Plugin::InverseSquare() || REL::Module::IsVR()) {
 			return;
 		}
-		RE::NiTransform chain;
-		for (const RE::NiAVObject* at = a_node; at; at = at->parent) {
+		const RE::NiNode* holder = a_light->parent ? a_light->parent : a_node;
+		RE::NiTransform   chain;
+		for (const RE::NiAVObject* at = holder; at; at = at->parent) {
 			const std::string_view name(at->name.c_str());
 			if (name.contains("L MagicNode") || name.contains("R MagicNode")) {
 				a_light->local.translate = chain.Invert() * LightKit::kHandPoint;
-				a_light->world.translate = a_node->world * a_light->local.translate;
+				a_light->world.translate = holder->world * a_light->local.translate;
 				return;
 			}
-			if (name.contains("Billboard")) {
-				return;
+			auto step = at->local;
+			if (IsBillboard(at)) {
+				step.rotate = {};
 			}
-			chain = at->local * chain;
+			chain = step * chain;
 		}
+	}
+
+	// main thread: a casting light whose node hangs under a billboard swings round the hand with the view and lights nothing in first
+	// person, where one under a plain AttachLight does. Its node goes one step up, beside the billboard, where the other hand arts keep
+	// theirs; it draws nothing, so the art looks the same
+	void OffTheBillboard(const RE::NiLight* a_light)
+	{
+		RE::NiNode* holder = a_light ? a_light->parent : nullptr;
+		RE::NiNode* billboard = holder ? holder->parent : nullptr;
+		RE::NiNode* art = billboard ? billboard->parent : nullptr;
+		if (!art || !IsBillboard(billboard)) {
+			return;
+		}
+		const RE::NiPointer<RE::NiNode> keep(holder);
+		auto                            still = billboard->local;
+		still.rotate = {};
+		billboard->DetachChild(holder);
+		holder->local = still * holder->local;
+		art->AttachChild(holder, false);
+		RE::NiUpdateData update{};
+		holder->Update(update);
 	}
 
 	// a light of ours at her hand or staff besides her casting lights: the ground twin and the held lights (Held.cpp)
@@ -316,6 +347,9 @@ namespace
 			if (!light) {
 				return;
 			}
+			if (a_note.isHand) {
+				OffTheBillboard(light.get());
+			}
 			auto*     caster = a_note.isHand ? RE::TESForm::LookupByID<RE::Actor>(a_note.owner) : nullptr;
 			const int nature = caster ? Plugin::NatureOfHand(caster, a_note.left) : -1;
 			NoteMagicLight(light, a_note.key, a_note.ours, a_note.key.empty() ? Pulse::Kind::kNone : a_note.kind, a_note.dressed, nature);
@@ -396,6 +430,22 @@ namespace
 		});
 	}
 
+	// the hand a spell's light hangs at, read off the first magic node or hand above it (it may hang on a node inside the hand art, its
+	// AttachLight): true for the left, nothing when there is none
+	[[nodiscard]] std::optional<bool> LeftHandOf(const RE::NiAVObject* a_node)
+	{
+		for (const RE::NiAVObject* up = a_node; up; up = up->parent) {
+			const std::string_view name = up->name.c_str() ? up->name.c_str() : "";
+			if (name.contains("L MagicNode") || name.contains("L Hand")) {
+				return true;
+			}
+			if (name.contains("R MagicNode") || name.contains("R Hand")) {
+				return false;
+			}
+		}
+		return std::nullopt;
+	}
+
 	// the spell-light call, at every hooked site; a_next is what that site called before us (the game's function, or another
 	// plugin's hook - RE::Light's)
 	RE::NiPointLight* MakeMagicLight(const REL::Relocation<MagicLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref,
@@ -414,6 +464,17 @@ namespace
 		// then the hand table's own)
 		std::shared_lock    writing{ Plugin::RecordsWriting() };
 		const Plugin::Hand* hand = Plugin::HandOfLight(a_light);
+		// a cast that read our record in the moment a menu change took it back: it goes on with the record its effect has now, or with no
+		// light when the effect has none
+		if (!hand) {
+			if (const auto now = Plugin::RecordAfterSwitch(a_light, a_ref, LeftHandOf(a_node))) {
+				a_light = *now;
+				if (!a_light) {
+					return nullptr;
+				}
+				hand = Plugin::HandOfLight(a_light);
+			}
+		}
 		if (!hand) {
 			writing.unlock();
 		}
@@ -454,19 +515,7 @@ namespace
 				}
 				if (auto* tasks = SKSE::GetTaskInterface()) {
 					// the spell in the hand now, when its light is made - a spell swapped before the task runs is not this light's
-					// the light may hang on a node inside the hand art (its AttachLight), so the hand is read off the first magic node
-					// or hand above it (the review's hostile M3)
-					bool left = false;
-					for (const RE::NiAVObject* up = a_node; up; up = up->parent) {
-						const std::string_view name = up->name.c_str() ? up->name.c_str() : "";
-						if (name.contains("L MagicNode") || name.contains("L Hand")) {
-							left = true;
-							break;
-						}
-						if (name.contains("R MagicNode") || name.contains("R Hand")) {
-							break;
-						}
-					}
+					const bool left = LeftHandOf(a_node).value_or(false);
 					const auto kind = hand && a_ref ? LightKit::PulseKindOfHand(a_ref->As<RE::Actor>(), left) : Pulse::Kind::kNone;
 					const bool pending = budgetCaster != 0 && distant;
 					if (pending) {

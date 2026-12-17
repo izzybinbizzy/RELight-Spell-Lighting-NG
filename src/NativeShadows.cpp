@@ -55,6 +55,9 @@ namespace Plugin
 		std::uint32_t              gLoadsDone{ 0 };
 		// a save is loading over this game: nothing moves until it did (DropNativeShadow), did not (RestoreNativeShadow) or its screen closed
 		bool gLoading{ false };
+		// ... a screen that was open before the save began says nothing of it as it closes
+		std::atomic<std::uint32_t> gScreensOpened{ 0 };
+		std::uint32_t              gOpenedAtHold{ 0 };
 
 		// the lights the scene refused as shadow lights, by address only (never read), each with its update: passed over for kRefusedWait
 		// updates, so a full shadow list never takes the same lights off the scene again and again. The oldest gives its place
@@ -166,8 +169,11 @@ namespace Plugin
 			if (a_n.since == gUpdate) {
 				return;
 			}
-			auto*      light = a_n.light.get();
-			const auto where = light && light->parent ? Find(a_scene, light) : Where::kOut;
+			auto* light = a_n.light.get();
+			// held from the look to the mark on the new entry, so RE::Light can neither add the same light in between nor meet the entry
+			// unmarked: AddLight takes this very lock first (Signatures 106326 +0x94), and the thread that holds it takes it again
+			const RE::BSSpinLockGuard guard(a_scene->GetRuntimeData().lightQueueLock);
+			const auto                where = light && light->parent ? Find(a_scene, light) : Where::kOut;
 			if (where == Where::kLeaving) {
 				return;  // its removal is not carried out yet: added on a later update
 			}
@@ -261,6 +267,9 @@ namespace Plugin
 		void SettleClosedScreens(RE::ShadowSceneNode* a_scene, const RE::NiAVObject* a_body)
 		{
 			if (const auto loads = gLoadsSeen.load(std::memory_order_acquire); loads != gLoadsDone) {
+				if (gLoading && gScreensOpened.load(std::memory_order_acquire) == gOpenedAtHold) {
+					return;  // an older screen's: settled once the save has loaded or not
+				}
 				gLoadsDone = loads;
 				gLoading = false;
 				SettleAfterLoadingScreen(a_scene, a_body);
@@ -375,7 +384,7 @@ namespace Plugin
 		TakeOffNow(scene, gCast, Step::kToShadow);
 	}
 
-	void NoteLoadingScreen() noexcept { gLoadsSeen.fetch_add(1, std::memory_order_release); }
+	void NoteLoadingScreen(bool a_opened) noexcept { (a_opened ? gScreensOpened : gLoadsSeen).fetch_add(1, std::memory_order_release); }
 
 	void HoldNativeShadowForLoad()
 	{
@@ -387,6 +396,7 @@ namespace Plugin
 			SettleClosedScreens(scene, player ? player->Get3D(false) : nullptr);
 		}
 		gLoading = true;
+		gOpenedAtHold = gScreensOpened.load(std::memory_order_acquire);
 		for (auto* one : { &gCast, &gLeaving }) {
 			if (one->step == Step::kToShadow) {
 				one->step = Step::kToPlain;
@@ -403,7 +413,8 @@ namespace Plugin
 		if (!scene) {
 			return;
 		}
-		gLoadsDone = gLoadsSeen.load(std::memory_order_acquire);
+		auto* player = RE::PlayerCharacter::GetSingleton();
+		SettleClosedScreens(scene, player ? player->Get3D(false) : nullptr);
 		++gUpdate;
 		for (auto* one : { &gCast, &gLeaving }) {
 			if (one->step == Step::kToPlain) {
@@ -417,6 +428,7 @@ namespace Plugin
 		// a load, or a loading screen with the shadow system switched off, takes every light out of the scene's lists: nothing is given back,
 		// the next updates choose again
 		gLoading = false;
+		gLoadsDone = gLoadsSeen.load(std::memory_order_acquire);
 		gCast = {};
 		gLeaving = {};
 	}

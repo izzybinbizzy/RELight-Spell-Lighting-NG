@@ -284,6 +284,25 @@ namespace Plugin
 				const auto* body = t.body;
 				const bool  hers = t.hers;
 				if (const auto have = std::ranges::find_if(gLive, [art](const Live& v) { return v.art == art; }); have != gLive.end()) {
+					// only its refused shadow is asked for again: the plain glow shines on until the shadow light is in the scene
+					if (have->plain && have->node == t.node && have->body == body && have->shadow && ShadowFor(hers, *body)) {
+						RE::NiPointLight* cast = nullptr;
+						const float       fade = body->fade * a_scale * t.fec * OptionStrengthOf(body->option);
+						const float       reach = body->radius * a_reachScale;
+						if (auto* bs = MakeOwnLight(*body, fade, reach, node, a_scene, kLightName, cast, true)) {
+							TakeOff(*have, a_scene);
+							have->bs.reset(bs);
+							have->light.reset(cast);
+							have->written = fade;
+							have->wroteReach = reach;
+							have->plain = false;
+						}
+						have->retryAt = gUpdate + kShadowRetry;
+						have->seen = true;
+						have->fec = t.fec;
+						have->distSq = t.distSq;
+						continue;
+					}
 					TakeOff(*have, a_scene);
 					gLive.erase(have);
 				}
