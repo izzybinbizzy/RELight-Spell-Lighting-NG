@@ -558,7 +558,7 @@ namespace Plugin
 		return gTwinsMissing;
 	}
 
-	std::optional<RE::TESObjectLIGH*> RecordAfterSwitch(const RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_caster)
+	std::optional<RE::TESObjectLIGH*> RecordAfterSwitch(const RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_caster, std::optional<bool> a_left)
 	{
 		auto*           actor = a_light && a_caster ? a_caster->As<RE::Actor>() : nullptr;
 		std::lock_guard l{ gLock };
@@ -571,22 +571,27 @@ namespace Plugin
 		if (!handKey && !autoKey) {
 			return std::nullopt;
 		}
-		const auto& key = handKey ? *handKey : *autoKey;
+		const auto&              key = handKey ? *handKey : *autoKey;
+		const RE::EffectSetting* found = nullptr;
 		if (actor) {
-			for (const auto* caster : actor->GetActorRuntimeData().magicCasters) {
-				const auto* spell = caster ? caster->currentSpell : nullptr;
-				if (!spell) {
+			// the hand this light is made at before any other: two spells of one key may each have a light of their own
+			const auto&       casters = actor->GetActorRuntimeData().magicCasters;
+			const std::size_t own = !a_left ? std::size(casters) : (*a_left ? RE::Actor::SlotTypes::kLeftHand : RE::Actor::SlotTypes::kRightHand);
+			for (std::size_t i = 0; i < std::size(casters); ++i) {
+				const auto* spell = casters[i] ? casters[i]->currentSpell : nullptr;
+				if (!spell || (found && i != own)) {
 					continue;
 				}
 				for (const auto* effect : spell->effects) {
 					const auto* base = effect ? effect->baseEffect : nullptr;
 					if (base && std::ranges::any_of(gTargets, [&](const Target& a_t) { return a_t.effect == base && a_t.automatic == !handKey && a_t.key == key; })) {
-						return base->data.light;
+						found = base;
+						break;
 					}
 				}
 			}
 		}
-		return nullptr;
+		return found ? found->data.light : nullptr;
 	}
 
 	const Hand* HandOfLight(const RE::TESObjectLIGH* a_light)

@@ -396,6 +396,22 @@ namespace
 		});
 	}
 
+	// the hand a spell's light hangs at, read off the first magic node or hand above it (it may hang on a node inside the hand art, its
+	// AttachLight): true for the left, nothing when there is none
+	[[nodiscard]] std::optional<bool> LeftHandOf(const RE::NiAVObject* a_node)
+	{
+		for (const RE::NiAVObject* up = a_node; up; up = up->parent) {
+			const std::string_view name = up->name.c_str() ? up->name.c_str() : "";
+			if (name.contains("L MagicNode") || name.contains("L Hand")) {
+				return true;
+			}
+			if (name.contains("R MagicNode") || name.contains("R Hand")) {
+				return false;
+			}
+		}
+		return std::nullopt;
+	}
+
 	// the spell-light call, at every hooked site; a_next is what that site called before us (the game's function, or another
 	// plugin's hook - RE::Light's)
 	RE::NiPointLight* MakeMagicLight(const REL::Relocation<MagicLightFn>& a_next, RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_ref,
@@ -417,7 +433,7 @@ namespace
 		// a cast that read our record in the moment a menu change took it back: it goes on with the record its effect has now, or with no
 		// light when the effect has none
 		if (!hand) {
-			if (const auto now = Plugin::RecordAfterSwitch(a_light, a_ref)) {
+			if (const auto now = Plugin::RecordAfterSwitch(a_light, a_ref, LeftHandOf(a_node))) {
 				a_light = *now;
 				if (!a_light) {
 					return nullptr;
@@ -465,19 +481,7 @@ namespace
 				}
 				if (auto* tasks = SKSE::GetTaskInterface()) {
 					// the spell in the hand now, when its light is made - a spell swapped before the task runs is not this light's
-					// the light may hang on a node inside the hand art (its AttachLight), so the hand is read off the first magic node
-					// or hand above it (the review's hostile M3)
-					bool left = false;
-					for (const RE::NiAVObject* up = a_node; up; up = up->parent) {
-						const std::string_view name = up->name.c_str() ? up->name.c_str() : "";
-						if (name.contains("L MagicNode") || name.contains("L Hand")) {
-							left = true;
-							break;
-						}
-						if (name.contains("R MagicNode") || name.contains("R Hand")) {
-							break;
-						}
-					}
+					const bool left = LeftHandOf(a_node).value_or(false);
 					const auto kind = hand && a_ref ? LightKit::PulseKindOfHand(a_ref->As<RE::Actor>(), left) : Pulse::Kind::kNone;
 					const bool pending = budgetCaster != 0 && distant;
 					if (pending) {

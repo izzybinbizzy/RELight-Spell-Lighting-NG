@@ -228,8 +228,9 @@ namespace Plugin
 	void                      ApplyHandLights(bool a_log);                    // after any switch that decides who lights a hand
 	[[nodiscard]] const Hand* HandOfLight(const RE::TESObjectLIGH* a_light);  // nullptr unless it is one of ours, in use
 	// a record of ours that no hand wears any more (a menu change between the cast's read of it and its light): the record the
-	// caster's effect has now, null when it has none or is not found; nothing for a record that was never a hand's (HandLights.cpp)
-	[[nodiscard]] std::optional<RE::TESObjectLIGH*> RecordAfterSwitch(const RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_caster);
+	// caster's effect has now, null when it has none or is not found; nothing for a record that was never a hand's (HandLights.cpp). a_left: the
+	// hand the light is made at, nothing when its node names none
+	[[nodiscard]] std::optional<RE::TESObjectLIGH*> RecordAfterSwitch(const RE::TESObjectLIGH* a_light, RE::TESObjectREFR* a_caster, std::optional<bool> a_left);
 	Dressed                                         DressHandLight(RE::NiLight* a_light, const Hand& a_hand);                     // -> what it wrote (fade -1: no light)
 	void                                            NoteHandLight(RE::NiLight* a_light, const std::string& a_key, int a_nature);  // a lit hand light, so a menu change reaches it (main thread)
 	[[nodiscard]] std::size_t                       HandOptionOf(const std::string& a_key);                                       // the option whose layer lights that hand now (kNone: none)
