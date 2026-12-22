@@ -311,7 +311,7 @@ namespace Plugin
 		// a cone our data lights as a cloud: one light held where its cloud is (Rows.cpp) - RE::Light has no config for it
 		std::size_t clouds = 0;
 		for (auto* p : dh->GetFormArray<RE::BGSProjectile>()) {
-			if (const auto* c = p && p->IsCone() ? CloudOf(p) : nullptr) {
+			if (const auto* c = p && p->IsCone() && !CreatureProjectile(p) ? CloudOf(p) : nullptr) {
 				rows[p->GetFormID()] = { c->color, c->fade, c->radius, false, c->option != kNone ? c->option : OptionOf(p), true };
 				++clouds;
 			}

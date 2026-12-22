@@ -15,7 +15,7 @@
 // casting light off, having no config for it. Behind the setting "Light spells this mod has no patch for" it gets a hand
 // light of ours instead, at the middle strength and reach of the tuned hand lights. Its color, in Illuminated's order:
 // its own casting light's, else the light of the projectile it fires,
-// else its art's (LightKit.h ArtColor), else the color most of the tuned spells of its resistance group wear (every group).
+// else its art's (LightKit.h ArtColor), else the color of its resistance, every one of them (LightMath.h GroupColors).
 // A spell with none of them keeps what it has: no color is guessed.
 
 #include "Fade.h"
@@ -233,8 +233,7 @@ namespace Plugin
 				gTargets.push_back({ effect, ownOf(effect), std::move(key) });
 			}
 			// the automatic hand lights: the middle of the tuned hand lights (by fade x radius²), and each resistance group's
-			// color as most of the tuned spells of that group wear it (every group - his ruling 2026-10-18; a spell no
-			// resistance applies to is in none)
+			// color (every group; a spell no resistance applies to is in none)
 			std::vector<const Hand*> tuned;
 			for (const auto& list : Hands() | std::views::values) {
 				if (const auto* h = FirstOfPick(list)) {
@@ -242,9 +241,9 @@ namespace Plugin
 				}
 			}
 			std::ranges::sort(tuned, {}, [](const Hand* h) { return h->fade * h->radius * h->radius; });
-			std::map<RE::ActorValue, std::map<std::uint32_t, std::size_t>> byGroup;
-			const auto                                                     pack = [](const std::uint8_t a_rgb[3]) { return (std::uint32_t{ a_rgb[0] } << 16) | (std::uint32_t{ a_rgb[1] } << 8) | a_rgb[2]; };
-			const auto                                                     packColor = [](const RE::Color& c) { return (std::uint32_t{ c.red } << 16) | (std::uint32_t{ c.green } << 8) | c.blue; };
+			LightKit::GroupColors groups;
+			const auto            pack = [](const std::uint8_t a_rgb[3]) { return (std::uint32_t{ a_rgb[0] } << 16) | (std::uint32_t{ a_rgb[1] } << 8) | a_rgb[2]; };
+			const auto            packColor = [](const RE::Color& c) { return (std::uint32_t{ c.red } << 16) | (std::uint32_t{ c.green } << 8) | c.blue; };
 			// counted off the data's colors (each key's first layer that is no art pick's), not off the switches or the picks on
 			// now: a menu switch or pick then changes no group's color, so nothing goes stale between re-finds (RELight #27, #52)
 			const auto dataColor = [&](std::string_view a_key) -> std::optional<std::uint32_t> {
@@ -256,9 +255,9 @@ namespace Plugin
 				return pack((base != it->second.end() ? *base : it->second.front()).rgb);
 			};
 			for (const auto& t : gTargets) {
-				if (const auto group = t.effect->data.resistVariable; group != RE::ActorValue::kNone) {
+				if (const auto resist = t.effect->data.resistVariable; resist != RE::ActorValue::kNone) {
 					if (const auto color = dataColor(t.key)) {
-						++byGroup[group][*color];
+						groups.Add(t.key, static_cast<int>(resist), LightKit::GameFile(t.effect->GetFile(0)), *color);
 					}
 				}
 			}
@@ -290,15 +289,14 @@ namespace Plugin
 				std::uint32_t rgb = 0;
 				bool          found = true;
 				const auto*   shot = effect->data.projectileBase ? effect->data.projectileBase->data.light : nullptr;
-				const auto    group = effect->data.resistVariable != RE::ActorValue::kNone ? byGroup.find(effect->data.resistVariable) : byGroup.end();
 				if (const auto* l = ownOf(effect)) {
 					rgb = lightColor(l);
 				} else if (shot) {
 					rgb = lightColor(shot);
 				} else if (const auto art = LightKit::ArtColor(effect->data.castingArt->GetModel(), a_loadArt)) {
 					rgb = packColor(*art);
-				} else if (group != byGroup.end() && !group->second.empty()) {
-					rgb = std::ranges::max_element(group->second, {}, [](const auto& kv) { return kv.second; })->first;
+				} else if (const auto resist = groups.Of(static_cast<int>(effect->data.resistVariable))) {
+					rgb = *resist;
 				} else {
 					found = false;
 				}
@@ -442,8 +440,10 @@ namespace Plugin
 		// first, so what this writes (a light switched off and hidden, a new color) is never undone by the merge (HandMerge.h)
 		HandMerge::TakeBack();
 		std::size_t lit = 0, given = 0;
-		// the runes' own light: back with the Strange Runes switch on, or with every light of ours off
-		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff(), StrangeRunesHands() && !AllLightsOff(), HandLightsOn() && !AllLightsOff());
+		// the runes' own light: back with the Strange Runes switch on, or with every light of ours off. Its ward light is dark only while
+		// a hand light of ours is on the ward (the Wards option may be off, or not installed)
+		const bool wardLit = HandLightsOn() && !AllLightsOff() && HandOptionOf("wardinhandfx") != kNone;
+		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff(), StrangeRunesHands() && !AllLightsOff(), wardLit);
 		Fade::WakeHands();  // a rune on a hand now is the rune's, or ours again
 		// Vibrant Weapons EAE - Enchantment Lights' own lights: dark while our Vibrant Weapons EAE option lights that art, back otherwise
 		VibrantLights::Apply(!VibrantOursLit() || AllLightsOff());
