@@ -205,6 +205,7 @@ namespace Plugin
 				entry->unk060 = a_n.unk060;
 			}
 			if (a_n.step == Step::kToShadow && entry) {
+				LightKit::Rooms::Keep(entry, light->world.translate);
 				a_n.step = Step::kShadow;
 				a_n.since = gUpdate;
 			} else {
@@ -283,11 +284,6 @@ namespace Plugin
 	}
 
 	bool NativeShadowPending() noexcept { return gCast.step != Step::kNone || gLeaving.step != Step::kNone; }
-
-	bool NativeShadowKind(std::uint32_t a_kind) noexcept
-	{
-		return (a_kind & (HandMerge::kExplosions | HandMerge::kGround | HandMerge::kEnchanted)) != 0;
-	}
 
 	void PlaceNativeShadow(bool a_on, std::uint32_t a_kinds, std::uint32_t (*a_kindOf)(RE::NiPointLight*))
 	{

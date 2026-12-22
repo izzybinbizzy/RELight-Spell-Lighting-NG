@@ -752,6 +752,7 @@ namespace Plugin
 					SetReachPercent(p.reach);
 					if (p.hands >= 0) {
 						SetHandLightsFor(p.hands);
+						RehandSoon();
 					}
 					// Default is the mod as it ships: the five strengths and every switch's own back to 100 % too
 					if (p.hands == 0) {
@@ -903,9 +904,9 @@ namespace Plugin
 			GlowHeading("Fire");
 			DrawArtPick(0, T("Fire Art"), { T("Vanilla fire"), T("Inferno"), T("Embers XD"), T("Kittytail Flame") },
 				{ T("Skyrim's orange."),
-					T("A hotter, more yellow fire light. Needs Inferno - Fire Effects Redux."),
+					T("A paler orange fire light. Needs Inferno - Fire Effects Redux."),
 					T("A deeper amber fire light. Needs Embers XD."),
-					T("A deeper, redder fire light. Needs Kittytail's Flame VFX Edit.") });
+					T("The same fire light as Vanilla fire: it matches these flames. Needs Kittytail's Flame VFX Edit.") });
 			GlowHeading("Frost");
 			DrawArtPick(1, T("Frost Art"), { T("Vanilla / Arctic"), T("Kittytail") },
 				{ T("Skyrim's pale blue."),
@@ -957,6 +958,7 @@ namespace Plugin
 			if (ChoiceCombo(T("Quality"), quality, kQuality, kQualityTips)) {
 				SetPerformanceMode(quality == 1);
 				SaveSettings();
+				RehandSoon();
 			}
 			MenuStyle::Tip(T(
 				"Performance: lights for the player and followers only, and no rows along sprays and bolts. For big fights."));
@@ -968,6 +970,7 @@ namespace Plugin
 			if (ChoiceCombo(T("Hand lights for"), who, kWho, kWhoTips)) {
 				SetHandLightsFor(who);
 				SaveSettings();
+				RehandSoon();
 			}
 			MenuStyle::Tip(T(
 				"Which casters' hands carry a spell light. Fewer lights keep big fights smooth."));

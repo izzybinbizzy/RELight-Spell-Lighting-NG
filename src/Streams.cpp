@@ -110,11 +110,11 @@ namespace Plugin
 		};
 
 		constexpr SprayLook kSprayLooks[] = {
-			{ 0x01CBB3, "MagicLightFireball01", 300, 0x4041, 1.0f, 2.0f, 0.0f, 0.5f, 1.8f, 1.8f },
-			{ 0x056ACA, "MagicLightShockProjectile01", 360, 0x4009, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 2.25f },
-			{ 0x07331E, "MagicLightIllusionPosProjectile01", 200, 0x4000, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
-			{ 0x07479B, "MagicLightIllusionNegProjectile01", 200, 0x4000, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
-			{ 0x10FBEC, "MagicLightFireball02", 400, 0x4001, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
+			{ 0x01CBB3, "MagicLightFireball01", 300, 0xC041, 1.0f, 2.0f, 0.0f, 0.5f, 1.8f, 1.8f },
+			{ 0x056ACA, "MagicLightShockProjectile01", 360, 0xC009, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 2.25f },
+			{ 0x07331E, "MagicLightIllusionPosProjectile01", 200, 0xC000, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
+			{ 0x07479B, "MagicLightIllusionNegProjectile01", 200, 0xC000, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
+			{ 0x10FBEC, "MagicLightFireball02", 400, 0xC001, 1.0f, 2.0f, 1.0f, 0.0f, 0.0f, 1.5f },
 		};
 
 		// a burst that wears a shared light record in another color than its art (his 538): it alone wears a copy in its art's color, beside
@@ -140,7 +140,7 @@ namespace Plugin
 				const auto drawn = LightKit::PlainOf(a_look.fade, static_cast<float>(a_look.radius), a_look.falloff, LightKit::LightPlacerSize(a_look.fov));
 				radius = static_cast<std::uint32_t>(std::lround(drawn.radius));
 				fade = drawn.fade;
-				flags &= ~LightKit::kRecordInverseSquare;
+				flags &= ~(LightKit::kRecordInverseSquare | LightKit::kRecordLinear);
 			} else {
 				a_copy->data.fallofExponent = a_look.falloff;
 				a_copy->data.fov = a_look.fov;

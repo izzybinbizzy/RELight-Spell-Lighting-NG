@@ -555,7 +555,8 @@ namespace Plugin
 		std::vector<fs::path> files;
 		std::error_code       ec;
 		for (fs::directory_iterator it{ fs::path(kFolder), ec }, end; !ec && it != end; it.increment(ec)) {
-			if (std::error_code fileEc; it->is_regular_file(fileEc) && it->path().extension() == ".txt") {
+			std::error_code one;  // one unreadable entry is skipped, the walk goes on
+			if (it->path().extension() == ".txt" && it->is_regular_file(one)) {
 				files.push_back(it->path());
 			}
 		}

@@ -529,7 +529,7 @@ namespace Plugin
 				if (option != kNone) {
 					AdoptOptionLights(option, { RE::NiPointer<RE::NiLight>(niLight) });
 				} else if (!AllLightsOff() && !WantedDark(niLight) && (!it->second.ours || HandLightsOn())) {
-					niLight->SetAppCulled(false);
+					LightKit::ShowAgain(niLight);
 				}
 			}
 			const bool enchant = IsEnchantLight(niLight);

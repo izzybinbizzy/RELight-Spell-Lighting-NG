@@ -25,6 +25,7 @@
 #	define NOMINMAX  // the build defines it too (xmake.lua)
 #endif
 #include "Fade.h"
+#include "StrangeRunes.h"
 #include "GroundConfig.h"
 #include "NoteRing.h"
 #include "Plugin.h"
@@ -154,7 +155,7 @@ namespace
 			if (*it->second) {
 				light->SetAppCulled(true);
 			} else if (b.out && !Plugin::HeldOutForOption(light) && !Plugin::HandLightHeldOut(light)) {
-				light->SetAppCulled(false);
+				LightKit::ShowAgain(light);
 			}
 			b.out = *it->second;
 		}
@@ -261,45 +262,26 @@ namespace
 		return name && std::string_view(name) == "RSABody" && Plugin::ShadowSystem();
 	}
 
-	// a light the scene holds as a shadow light casts its own shadow (Community Shaders' system draws it): the carrier leaves it. Asked
-	// only for her own hand and spell lights while the carrier looks at them, under the scene's light lock (main thread)
-	bool CastsOwn(RE::NiPointLight* a_light)
-	{
-		auto* scene = LightKit::Scene();
-		if (!scene || !a_light) {
-			return false;
-		}
-		auto&                     lists = scene->GetRuntimeData();
-		const RE::BSSpinLockGuard guard(lists.lightQueueLock);
-		return std::ranges::any_of(lists.activeShadowLights, [a_light](const RE::NiPointer<RE::BSLight>& a_bs) { return a_bs && a_bs->light.get() == a_light; });
-	}
-
-	// on Community Shaders RE::Light's own three kinds are cast natively (NativeShadows.cpp): the carrier leaves every light of theirs of
-	// those kinds, cast or not, as it leaves a light that casts its own
-	bool CastsOwnOrNative(RE::NiPointLight* a_light)
-	{
-		return CastsOwn(a_light) || (Plugin::IsReLightLight(a_light) && Plugin::NativeShadowKind(SpellKindOf(a_light)));
-	}
-
 	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
 	// own: Dynamic, one shadow that moves with her arms, or Anchored, one that holds its shape (HandMerge.h)
 	void PlaceHerShadow()
 	{
 		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
 		const bool                      off = Plugin::AllLightsOff();
-		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
-		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
+		static bool                     carried = false;
 		if (Plugin::ShadowSystem()) {
 			// the shader mod's own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
-			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp); the carrier takes
-			// only a light that casts none of its own, judged by the scene's own list - a plain record's cast, one made before its twin, a
-			// refused registration - and joins those side by side (both hands, both sprays), the one way the menu shows here (Dynamic)
-			static constexpr HandMerge::Mod byShaders{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf, .castsOwn = CastsOwnOrNative, .castByShaders = true };
+			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp). No carrier of ours
+			// stands beside it: one there threw a second shadow and her arms' shadow in front of her
+			if (std::exchange(carried, false)) {
+				HandMerge::Drop();
+			}
 			Plugin::PlaceNativeShadow(!off, off ? 0 : Plugin::SpellShadowKinds(), SpellKindOf);
-			HandMerge::gAnchored.store(false, std::memory_order_relaxed);
-			HandMerge::Carry(byShaders, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 			return;
 		}
+		carried = true;
+		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
+		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
 		if (Plugin::NativeShadowPending()) {
 			Plugin::PlaceNativeShadow(false, 0, nullptr);  // its system was switched off since: what it still holds goes back to plain
 		}
@@ -750,6 +732,7 @@ namespace
 				Plugin::TakeBodyNotes();  // the bodies that came or went on the game's loader threads (Events.cpp)
 				TakeMagicLoads();         // the projectiles, explosions and hazards that loaded on those threads
 				SettleWaitingMade();      // spell lights made before their character's 3D was stored, while any wait
+				Plugin::ReadyOldHands();  // hands readied before a light switch moved, only after ApplyHandLights asked
 				UpdateBudgetLights();
 				Plugin::UpdateOptionLights();
 				HoldBudgetLightsOut();
@@ -805,6 +788,9 @@ namespace
 			const bool started = func(a_this);
 			Plugin::NoteSweep(Plugin::SweepWhy::kArtInit);
 			Plugin::NoteArtStarted();
+			if (StrangeRunes::Yielding().load(std::memory_order_relaxed)) {
+				Fade::WakeHands();  // a rune's art starts with its light: the hands' pass looks whose hand it is
+			}
 			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
 				Plugin::NoteOptionsLook();
 			}

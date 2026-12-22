@@ -16,6 +16,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "HandMerge.h"
+#include "HandRedress.h"
 #include "Plugin.h"
 
 #include "DevBenchGlue.h"
@@ -57,7 +58,7 @@ namespace Plugin
 			json out;
 			out["settings"] = SettingsNow();
 			out["lighting"] = json::parse(LightingReport());  // Lighting.cpp, as Illuminated's
-			out["handLights"] = { { "made", HandLightsMade() }, { "effects", HandEffects() }, { "automatic", AutoHandEffects() } };
+			out["handLights"] = { { "made", HandLightsMade() }, { "effects", HandEffects() }, { "automatic", AutoHandEffects() }, { "readiedAgain", HandRedress::gDone.load(std::memory_order_relaxed) } };
 			out["groundLights"] = { { "now", GroundLightCount() }, { "made", GroundLightsMade() }, { "leftHidden", GroundLightsLeftHidden() } };  // GroundLights.cpp
 			{
 				const auto ways = MagicLoadWays();  // Hooks.cpp

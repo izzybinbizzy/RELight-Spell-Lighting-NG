@@ -22,6 +22,7 @@
 #include "CreatureSpells.h"
 #include "EffectElements.h"
 #include "HandMerge.h"
+#include "HandRedress.h"
 #include "NatureKind.h"
 #include "Plugin.h"
 #include "StrangeRunes.h"
@@ -165,7 +166,7 @@ namespace Plugin
 			d.color.alpha = 0;
 			std::uint32_t flags = a_hand.portalStrict ? static_cast<std::uint32_t>(RE::TES_LIGHT_FLAGS::kPortalStrict) : 0u;
 			if (a_hand.inverseSquare) {
-				flags |= kLighInverseSquare;
+				flags |= kLighInverseSquare | LightKit::kRecordLinear;
 			}
 			d.flags = static_cast<RE::TES_LIGHT_FLAGS>(flags | a_extra);
 			d.fallofExponent = 1.0f;
@@ -246,14 +247,27 @@ namespace Plugin
 			const auto                                                     packColor = [](const RE::Color& c) { return (std::uint32_t{ c.red } << 16) | (std::uint32_t{ c.green } << 8) | c.blue; };
 			// counted off the data's colors (each key's first layer that is no art pick's), not off the switches or the picks on
 			// now: a menu switch or pick then changes no group's color, so nothing goes stale between re-finds (RELight #27, #52)
+			const auto dataColor = [&](std::string_view a_key) -> std::optional<std::uint32_t> {
+				const auto it = Hands().find(a_key);
+				if (it == Hands().end() || it->second.empty()) {
+					return std::nullopt;
+				}
+				const auto base = std::ranges::find_if(it->second, [](const Hand& a_h) { return a_h.pickGroup < 0; });
+				return pack((base != it->second.end() ? *base : it->second.front()).rgb);
+			};
 			for (const auto& t : gTargets) {
 				if (const auto group = t.effect->data.resistVariable; group != RE::ActorValue::kNone) {
-					if (const auto it = Hands().find(t.key); it != Hands().end() && !it->second.empty()) {
-						const auto base = std::ranges::find_if(it->second, [](const Hand& a_h) { return a_h.pickGroup < 0; });
-						++byGroup[group][pack((base != it->second.end() ? *base : it->second.front()).rgb)];
+					if (const auto color = dataColor(t.key)) {
+						++byGroup[group][*color];
 					}
 				}
 			}
+			// Skyrim.esm's three fire lights stand for no one flame: a spell on one wears the fire hand's color (Illuminated's pass 0 too)
+			const auto lightColor = [&](const RE::TESObjectLIGH* a_light) {
+				const auto id = a_light->GetFormID();
+				const bool fire = id == 0x0140EC || id == 0x01CBB3 || id == 0x10FBEC;
+				return (fire ? dataColor("fireball01handeffects") : std::nullopt).value_or(packColor(a_light->data.color));
+			};
 			// a spell only creatures cast is Creatures' to light (the paired drop): it gets no automatic hand light here
 			const auto& creatures = CreatureSpells::AtDataLoad().effects;
 			std::size_t creature = 0;
@@ -278,9 +292,9 @@ namespace Plugin
 				const auto*   shot = effect->data.projectileBase ? effect->data.projectileBase->data.light : nullptr;
 				const auto    group = effect->data.resistVariable != RE::ActorValue::kNone ? byGroup.find(effect->data.resistVariable) : byGroup.end();
 				if (const auto* l = ownOf(effect)) {
-					rgb = packColor(l->data.color);
+					rgb = lightColor(l);
 				} else if (shot) {
-					rgb = packColor(shot->data.color);
+					rgb = lightColor(shot);
 				} else if (const auto art = LightKit::ArtColor(effect->data.castingArt->GetModel(), a_loadArt)) {
 					rgb = packColor(*art);
 				} else if (group != byGroup.end() && !group->second.empty()) {
@@ -429,7 +443,8 @@ namespace Plugin
 		HandMerge::TakeBack();
 		std::size_t lit = 0, given = 0;
 		// the runes' own light: back with the Strange Runes switch on, or with every light of ours off
-		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff());
+		StrangeRunes::Apply(StrangeRunesHands() || AllLightsOff(), StrangeRunesHands() && !AllLightsOff(), HandLightsOn() && !AllLightsOff());
+		Fade::WakeHands();  // a rune on a hand now is the rune's, or ours again
 		// Vibrant Weapons EAE - Enchantment Lights' own lights: dark while our Vibrant Weapons EAE option lights that art, back otherwise
 		VibrantLights::Apply(!VibrantOursLit() || AllLightsOff());
 		ApplyEnbShaderLights();  // ENB Lights For Effect Shaders' light on FEC's bodies: back with its switch on, or with all ours off
@@ -438,7 +453,7 @@ namespace Plugin
 			std::unique_lock writing{ RecordsWriting() };
 			std::lock_guard  l{ gLock };
 			gInUse.clear();
-			const bool on = HandLightsOn() && !AllLightsOff() && !StrangeRunesHands();
+			const bool on = HandLightsOn() && !AllLightsOff();
 			for (auto& [key, copy] : gCopies) {
 				if (const Hand* h = on ? Picked(Winner(key)) : nullptr) {
 					Fill(copy, *h);
@@ -510,7 +525,7 @@ namespace Plugin
 				if (h) {
 					if (live.heldOut) {
 						if (!KeptOutByBudget(live.light)) {
-							live.light->SetAppCulled(false);  // a far caster's stays out (Hooks.cpp)
+							LightKit::ShowAgain(live.light);  // a far caster's stays out (Hooks.cpp)
 						}
 						live.heldOut = false;
 					}
@@ -525,7 +540,22 @@ namespace Plugin
 		if (a_log) {
 			SKSE::log::info("hand lights: {} magic effect(s) lit by this mod, {} left with their own light", lit, given);
 		}
-		NoteSheathedGlow();  // the Flame Thrall's light while put away follows the same switches
+		HandRedress::Note();  // a spell already out keeps the light it was readied with, or none: it is readied again
+		NoteSheathedGlow();   // the Flame Thrall's light while put away follows the same switches
+	}
+
+	// the player update, only after ApplyHandLights asked: a hand whose light is not the one a cast readied now would give it is readied
+	// again (HandRedress.h)
+	void ReadyOldHands()
+	{
+		HandRedress::Tick([](RE::Actor& a_actor, const RE::ActorMagicCaster& a_caster, const RE::TESObjectLIGH& a_record) {
+			const auto*     light = a_caster.light ? a_caster.light->light.get() : nullptr;
+			const bool      none = LeftOutByBudget(&a_actor) && !BudgetByDistance();  // "Hand lights for" gives this caster none at all
+			std::lock_guard l{ gLock };
+			const bool      ours = light && std::ranges::any_of(gLive, [light](const Live& a_l) { return a_l.light == light; });
+			// the game's own record gives RE::Light's light or none at all, so a hand without ours is right as it is
+			return ours != (!none && gInUse.contains(&a_record));
+		});
 	}
 
 	bool ShadowPatch()

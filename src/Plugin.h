@@ -370,6 +370,7 @@ namespace Plugin
 
 	// Hooks.cpp: "Hand lights for" (the light budget for big fights) leaves this actor out - no hand light, no held light
 	[[nodiscard]] bool LeftOutByBudget(const RE::Actor* a_actor);
+	void               ReadyOldHands();  // the player update: hands readied before a light switch moved (HandLights.cpp, HandRedress.h)
 
 	// ------------------------------------------------------------------ Options.cpp: the switches
 	// the lights one 3D's cull found, held until AdoptOptionLights takes them into the list
@@ -504,7 +505,6 @@ namespace Plugin
 	void               NoteLoadingScreen(bool a_opened) noexcept;               // a loading screen ended (any thread): forgotten next update
 	[[nodiscard]] bool NativeShadowPending() noexcept;                          // a light is held as a native shadow, or on its way to or from one
 	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
-	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);
