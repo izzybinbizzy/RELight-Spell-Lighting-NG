@@ -1040,11 +1040,12 @@ namespace Plugin
 							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
 
 			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
-			const std::vector<const char*> styleTips{ T("One shadow from the light in the hands. It moves with the arms, as a lamp held in them would."),
-				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
 			// where the shader mod's own shadow system casts the hands' shadow: Dynamic only, the style cannot change it there
-			const bool csStyle = ShadowSystem();
-			int        handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
+			const bool                     csStyle = ShadowSystem();
+			const std::vector<const char*> styleTips{ csStyle ? T("Each lit hand casts its own shadow, and it moves with the arms.") :
+																T("One shadow from the light in the hands. It moves with the arms, as a lamp held in them would."),
+				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
+			int handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
 			ImGuiMCP::BeginDisabled(!herShadows || csStyle);
 			ImGuiMCP::SetNextItemWidth(220.0f);
 			if (ChoiceCombo(T("Hand shadow style"), handStyle, styles, styleTips)) {

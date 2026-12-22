@@ -160,7 +160,7 @@ namespace Plugin
 			{ "ThrallSheathed", [] { return gThrallSheathed ? 1 : 0; }, [](int v) { gThrallSheathed = v != 0; } },
 			{ "ENBShaderLights", [] { return gEnbShaderLights ? 1 : 0; }, [](int v) { gEnbShaderLights = v != 0; } },
 			{ "WardColor", [] { return gWard.load(); }, [](int v) { gWard = std::clamp(v, 0, 1); } },
-			{ "HandLightsFor", [] { return gHandsFor.load(); }, [](int v) { gHandsFor = std::clamp(v, 0, 3); } },
+			{ "HandLightsFor", [] { return gHandsFor.load(); }, [](int v) { SetHandLightsFor(v); } },
 			{ "AutoLights", [] { return gAuto ? 1 : 0; }, [](int v) { gAuto = v != 0; } },
 			{ "AllLightsOff", [] { return gAllOff ? 1 : 0; }, [](int v) { gAllOff = v != 0; } },
 			{ "FireArt", [] { return gArt[0].load(); }, [](int v) { SetArtPick(0, v); } },
@@ -850,7 +850,13 @@ namespace Plugin
 	}
 
 	int  HandLightsFor() { return gHandsFor; }
-	void SetHandLightsFor(int a_v) { gHandsFor = std::clamp(a_v, 0, 3); }
+	void SetHandLightsFor(int a_v)
+	{
+		a_v = std::clamp(a_v, 0, 3);
+		if (gHandsFor.exchange(a_v) != a_v) {
+			BumpSettings();
+		}
+	}
 	bool AutoLightsOn() { return gAuto; }
 	void SetAutoLightsOn(bool a_on) { gAuto = a_on; }
 	bool AllLightsOff() { return gAllOff; }

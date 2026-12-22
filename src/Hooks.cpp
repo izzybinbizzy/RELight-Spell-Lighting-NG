@@ -83,16 +83,18 @@ namespace
 		return found;
 	}
 
-	// "Hand lights for - Everyone nearby": every other caster's casting light, its caster, and whether it is kept out now - out
-	// while the caster is far, back when near, out again when far (Illuminated's ApplyHandBudget). Main thread only; plain
-	// pointers, dropped by ForgetSpellLights
+	// "Hand lights for": every other caster's casting light, its caster, and whether it is kept out now - out while the choice
+	// leaves the caster out, back when it does not (Illuminated's ApplyHandBudget). Main thread only; plain pointers, dropped by
+	// ForgetSpellLights
 	struct BudgetLight
 	{
 		RE::FormID caster{ 0 };
 		bool       out{ false };
 	};
 	std::unordered_map<RE::NiLight*, BudgetLight> gBudgetLights;
-	constexpr int                                 kEveryoneNearby = 1;  // the Hand lights for choice (Menu.cpp kWho)
+	bool                                          gBudgetLook{ false };  // a light came in, or one's caster is no longer as noted
+	bool                                          gBudgetHeld{ false };  // the last look kept a light out
+	constexpr int                                 kEveryoneNearby = 1;   // the Hand lights for choice (Menu.cpp kWho)
 	// a far caster's light made on any thread, kept out until its task writes gBudgetLights (a twin must not light it before)
 	std::mutex                       gBudgetPendingLock;
 	std::unordered_set<RE::NiLight*> gBudgetPending;
@@ -129,16 +131,22 @@ namespace
 		return actor && Plugin::LeftOutByBudget(actor);  // the one budget rule, for held lights too (Held.cpp)
 	}
 
-	// "Everyone nearby" only: every other caster's light is made and followed, kept out while the caster is far
+	// "Everyone nearby" only: a far caster's light is made too, kept out until the caster is near
 	[[nodiscard]] bool NearbyBudget() { return !Plugin::PerformanceMode() && Plugin::HandLightsFor() == kEveryoneNearby; }
 
-	// main thread, before the switches: each caster asked once a frame; a light whose caster came near is lit again here (a
-	// switched-off one goes out again in UpdateOptionLights), one whose caster is far goes out
+	// main thread, before the switches: each caster asked once a frame under "Everyone nearby", else only after a setting changed
+	// or gBudgetLook; a light whose caster counts again is lit again here (a switched-off one goes out again in
+	// UpdateOptionLights), one whose caster is left out goes out
 	void UpdateBudgetLights()
 	{
-		if (gBudgetLights.empty()) {
+		static std::uint32_t lastGen = ~0u;
+		const auto           gen = Plugin::SettingsGeneration();
+		if (gBudgetLights.empty() || (gen == lastGen && !gBudgetLook && !NearbyBudget())) {
 			return;
 		}
+		lastGen = gen;
+		gBudgetLook = false;
+		gBudgetHeld = false;
 		const LightKit::Cost::Pass                                 pass{ 4, "budget lights" };
 		static std::unordered_map<RE::FormID, std::optional<bool>> leftOut;  // main thread; its storage kept between frames
 		leftOut.clear();
@@ -150,6 +158,7 @@ namespace
 				}
 			}
 			if (!it->second) {
+				gBudgetHeld = gBudgetHeld || b.out;
 				continue;  // its caster not found: left as it is
 			}
 			if (*it->second) {
@@ -158,13 +167,14 @@ namespace
 				LightKit::ShowAgain(light);
 			}
 			b.out = *it->second;
+			gBudgetHeld = gBudgetHeld || b.out;
 		}
 	}
 
-	// main thread, after the switches: a light a switch gave back stays out while its caster is far
+	// main thread, after the switches: a light a switch gave back stays out while its caster is left out
 	void HoldBudgetLightsOut()
 	{
-		if (gBudgetLights.empty()) {
+		if (!gBudgetHeld || gBudgetLights.empty()) {
 			return;
 		}
 		const LightKit::Cost::Pass pass{ 6, "budget held out" };
@@ -335,8 +345,13 @@ namespace
 			auto*     caster = a_note.isHand ? RE::TESForm::LookupByID<RE::Actor>(a_note.owner) : nullptr;
 			const int nature = caster ? Plugin::NatureOfHand(caster, a_note.left) : -1;
 			NoteMagicLight(light, a_note.key, a_note.ours, a_note.key.empty() ? Pulse::Kind::kNone : a_note.kind, a_note.dressed, nature);
+			// a casting light new in a hand wakes the fading hands' pass: a spell's draw sends no event it hears (a bolt's or burst's owner is no actor)
+			if (const auto* owner = RE::TESForm::LookupByID<RE::Actor>(a_note.owner)) {
+				Fade::HandLit(owner);
+			}
 			if (a_note.budgetCaster != 0 && gMagicLights.contains(light.get())) {
 				gBudgetLights[light.get()] = { a_note.budgetCaster, a_note.distant };
+				gBudgetLook = true;
 			}
 		});
 		return light != nullptr;
@@ -434,11 +449,10 @@ namespace
 		RE::NiNode* a_node, bool a_forceDynamic, bool a_useLightRadius, bool a_affectRequesterOnly)
 	{
 		const bool distant = LeftOutCaster(a_ref);
-		const bool nearby = NearbyBudget();
-		if (distant && !nearby) {
+		if (distant && !NearbyBudget()) {
 			return nullptr;
 		}
-		const RE::FormID budgetCaster = nearby && a_ref && a_ref->As<RE::Actor>() && !a_ref->IsPlayerRef() ? a_ref->GetFormID() : 0;
+		const RE::FormID budgetCaster = a_ref && a_ref->As<RE::Actor>() && !a_ref->IsPlayerRef() ? a_ref->GetFormID() : 0;
 		// our hand lights are made with the game's own function and never reach RE::Light, which would switch off
 		// a casting light it has no config for (an in-memory record can have none)
 		// the records' lock before the hand lookup, held through the record's read: a menu change writes the hand table and the
@@ -1061,7 +1075,9 @@ bool Plugin::KeptOutByBudget(RE::NiLight* a_light)
 		return gBudgetPending.contains(a_light);
 	}
 	const auto* actor = CasterOf(it->second);
-	return actor ? LeftOutByBudget(actor) : it->second.out;
+	const bool  out = actor ? LeftOutByBudget(actor) : it->second.out;
+	gBudgetLook = gBudgetLook || out != it->second.out;
+	return out;
 }
 
 bool Plugin::BudgetByDistance() { return NearbyBudget(); }

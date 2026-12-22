@@ -140,7 +140,8 @@ namespace Plugin
 				const auto drawn = LightKit::PlainOf(a_look.fade, static_cast<float>(a_look.radius), a_look.falloff, LightKit::LightPlacerSize(a_look.fov));
 				radius = static_cast<std::uint32_t>(std::lround(drawn.radius));
 				fade = drawn.fade;
-				flags &= ~(LightKit::kRecordInverseSquare | LightKit::kRecordLinear);
+				// Light Limit Fix reads the Linear flag off a plain record too
+				flags &= ~(LightKit::kRecordInverseSquare | (LightLimitFix() ? 0u : LightKit::kRecordLinear));
 			} else {
 				a_copy->data.fallofExponent = a_look.falloff;
 				a_copy->data.fov = a_look.fov;

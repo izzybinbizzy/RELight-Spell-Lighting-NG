@@ -120,7 +120,9 @@ namespace Plugin
 		struct CloudWait
 		{
 			RE::NiPointer<RE::TESObjectREFR> ref;
+			Fired                            fired{};  // the staff that fired it (KeepFired)
 			std::uint32_t                    frames{ 0 };
+			bool                             stood{ false };  // its 3D was there: gone after that, the cone has ended
 		};
 		std::vector<CloudWait>  gCloudWait;
 		constexpr std::uint32_t kCloudTries = 600;  // about ten seconds of frames: a cone's cast and its cloud's life
@@ -348,7 +350,7 @@ namespace Plugin
 		}
 
 		// one light where a cone's cloud is, hung beside the cone and dark until MoveClouds places it; false: not now, try again
-		[[nodiscard]] bool HangCloud(RE::TESObjectREFR* a_ref, RE::ShadowSceneNode* a_scene)
+		[[nodiscard]] bool HangCloud(RE::TESObjectREFR* a_ref, RE::ShadowSceneNode* a_scene, Fired a_fired)
 		{
 			auto*       root = a_ref ? a_ref->Get3D() : nullptr;
 			auto*       holder = root ? root->parent : nullptr;
@@ -376,15 +378,15 @@ namespace Plugin
 			}
 			const auto* proj = a_ref->As<RE::Projectile>();
 			const auto* spell = proj ? proj->GetProjectileRuntimeData().spell : nullptr;
-			const bool  carried = proj && (spell || proj->GetProjectileRuntimeData().weaponSource);
+			const auto  fired = KeepFired(a_ref, a_fired);
 			gClouds.push_back({ RE::NiPointer<RE::NiAVObject>(root), RE::NiPointer<RE::TESObjectREFR>(a_ref), RE::NiPointer<RE::NiNode>(holder),
-				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, carried ? FiredStaff(a_ref) : 0,
-				a_ref->GetPosition(), a_ref->GetPosition(), -1.0f, NatureIndexOf(a_ref->GetBaseObject()), carried });
+				RE::NiPointer<RE::BSLight>(bs), rec, spell ? spell->GetFormID() : 0, fired.staff,
+				a_ref->GetPosition(), a_ref->GetPosition(), -1.0f, NatureIndexOf(a_ref->GetBaseObject()), fired.read });
 			return true;
 		}
 
 		// one cloud's light this frame: on its cone's path while the cone flies, then where it was, fading out over the cloud's
-		// life; false once it has faded, its switch is off or the node holding it left the world
+		// life; dark while its switch is off; false once it has faded or the node holding it left the world
 		[[nodiscard]] bool MoveCloud(Cloud& a_c, float a_delta)
 		{
 			if (a_c.root && a_c.root->parent && a_c.ref && a_c.ref->Get3D() == a_c.root.get()) {
@@ -406,7 +408,7 @@ namespace Plugin
 			}
 			auto*       light = a_c.light ? netimmerse_cast<RE::NiPointLight*>(a_c.light->light.get()) : nullptr;
 			const float left = BeamRow::CloudFade(a_c.sinceEnd, BeamRow::kCloudLife);
-			if (!light || !a_c.holder || !a_c.holder->parent || !a_c.recipe || left <= 0.0f || !CloudSwitchedOn(*a_c.recipe)) {
+			if (!light || !a_c.holder || !a_c.holder->parent || !a_c.recipe || left <= 0.0f) {
 				return false;
 			}
 			const auto& rec = *a_c.recipe;
@@ -425,9 +427,9 @@ namespace Plugin
 				color = *own;  // the spell's or staff's chosen color
 			}
 			color = VanillaLook(color);  // after the override, as the caster light (Brightness.cpp)
-			// its nature kind switched off: dark, still tracked, so it lights again if the kind comes back on before it fades
-			const bool natureOff = a_c.nature >= 0 && AnyNatureOff() && !NatureLightsOn(a_c.nature);
-			Dress(light, color, natureOff ? 0.0f : steady * left, reach, isl);
+			// its switch or its nature kind off: dark, still tracked, so it lights again if that comes back on before it fades
+			const bool off = !CloudSwitchedOn(rec) || (a_c.nature >= 0 && AnyNatureOff() && !NatureLightsOn(a_c.nature));
+			Dress(light, color, off ? 0.0f : steady * left, reach, isl);
 			light->local.translate = a_c.holder->world.Invert() * a_c.spot;
 			RE::NiUpdateData update{};
 			light->Update(update);
@@ -727,7 +729,13 @@ namespace Plugin
 			gCloudWait.push_back({ a_ref });
 			return true;
 		});
-		std::erase_if(gCloudWait, [scene](CloudWait& a_w) { return HangCloud(a_w.ref.get(), scene) || ++a_w.frames >= kCloudTries; });
+		std::erase_if(gCloudWait, [scene](CloudWait& a_w) {
+			a_w.fired = KeepFired(a_w.ref.get(), a_w.fired);
+			const bool stands = a_w.ref->Get3D() != nullptr;
+			const bool ended = a_w.stood && !stands;
+			a_w.stood = stands;
+			return ended || HangCloud(a_w.ref.get(), scene, a_w.fired) || ++a_w.frames >= kCloudTries;
+		});
 		const bool on = RowsOn();
 		// gone (its 3D out of the world or rebuilt), switched off, or every row off: taken off the scene now
 		ForgetIf(scene, [](const Live& a_live) {
