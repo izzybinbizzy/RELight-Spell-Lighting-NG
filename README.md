@@ -20,7 +20,7 @@ plugin adds what RE::Light cannot do from a config.
   an enchanted weapon's charge are offered to it as add-on bars (its published interface only); no reticle of its own.
 
 ## Requires
-SKSE, Address Library for SKSE Plugins, RE::Light, powerofthree's Tweaks (or Native EditorID Fix) and SKSE Menu Framework
+SKSE, Address Library for SKSE Plugins, RE::Light, powerofthree's Tweaks and SKSE Menu Framework
 (the settings page and the HUD). In Skyrim VR:
 SKSE VR, the VR Address Library and ReLight VR, with the VR build of this plugin (built with `GLOW_VR=1`). Reticle Arcs
 is optional.
