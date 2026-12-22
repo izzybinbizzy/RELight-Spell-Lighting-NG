@@ -134,6 +134,9 @@ namespace
 	// "Everyone nearby" only: a far caster's light is made too, kept out until the caster is near
 	[[nodiscard]] bool NearbyBudget() { return !Plugin::PerformanceMode() && Plugin::HandLightsFor() == kEveryoneNearby; }
 
+	// followers only: nothing in the game says that one was dismissed
+	[[nodiscard]] bool FollowerBudget() { return (Plugin::PerformanceMode() ? (std::max)(Plugin::HandLightsFor(), 2) : Plugin::HandLightsFor()) == 2; }
+
 	// main thread, before the switches: each caster asked once a frame under "Everyone nearby", else only after a setting changed
 	// or gBudgetLook; a light whose caster counts again is lit again here (a switched-off one goes out again in
 	// UpdateOptionLights), one whose caster is left out goes out
@@ -141,7 +144,7 @@ namespace
 	{
 		static std::uint32_t lastGen = ~0u;
 		const auto           gen = Plugin::SettingsGeneration();
-		if (gBudgetLights.empty() || (gen == lastGen && !gBudgetLook && !NearbyBudget())) {
+		if (gBudgetLights.empty() || (gen == lastGen && !gBudgetLook && !NearbyBudget() && !FollowerBudget())) {
 			return;
 		}
 		lastGen = gen;
@@ -289,6 +292,7 @@ namespace
 		const bool                      shaders = Plugin::ShadowSystem();
 		const std::uint32_t             kinds = on ? Plugin::SpellShadowKinds() : 0;
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
+		HandMerge::gFlagWords.store(Plugin::LightLimitFix(), std::memory_order_relaxed);
 		HandMerge::Carry(mod, on && Plugin::HandAndStaffShadows(), shaders ? 0 : kinds);
 		if (shaders) {
 			Plugin::PlaceNativeShadow(on, kinds, NativeKindOf);
