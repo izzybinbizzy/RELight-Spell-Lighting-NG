@@ -16,6 +16,7 @@
 #include "Fade.h"
 #include "FadeFormText.h"
 #include "HandMerge.h"
+#include "HandRedress.h"
 #include "Plugin.h"
 
 #include "DevBenchGlue.h"
@@ -57,7 +58,7 @@ namespace Plugin
 			json out;
 			out["settings"] = SettingsNow();
 			out["lighting"] = json::parse(LightingReport());  // Lighting.cpp, as Illuminated's
-			out["handLights"] = { { "made", HandLightsMade() }, { "effects", HandEffects() }, { "automatic", AutoHandEffects() } };
+			out["handLights"] = { { "made", HandLightsMade() }, { "effects", HandEffects() }, { "automatic", AutoHandEffects() }, { "readiedAgain", HandRedress::gDone.load(std::memory_order_relaxed) } };
 			out["groundLights"] = { { "now", GroundLightCount() }, { "made", GroundLightsMade() }, { "leftHidden", GroundLightsLeftHidden() } };  // GroundLights.cpp
 			{
 				const auto ways = MagicLoadWays();  // Hooks.cpp
@@ -92,14 +93,14 @@ namespace Plugin
 						{ "calls", s.calls.load(std::memory_order_relaxed) } });
 				}
 			}
-			// her shadow step (HandMerge): sums, so a test takes the mean of a stretch from two reads
+			// the player's shadow step (HandMerge): sums, so a test takes the mean of a stretch from two reads
 			const auto& step = HandMerge::gReading;
 			out["herShadow"] = { { "armed", HandMerge::gAimArmed.load(std::memory_order_relaxed) },
 				{ "shifts", step.shifts.load(std::memory_order_relaxed) }, { "shiftSum", step.shiftSum.load(std::memory_order_relaxed) },
 				{ "lastShift", step.lastShift.load(std::memory_order_relaxed) }, { "worstShift", step.worstShift.load(std::memory_order_relaxed) },
 				{ "gaps", step.gaps.load(std::memory_order_relaxed) }, { "gapSum", step.gapSum.load(std::memory_order_relaxed) },
 				{ "lastGap", step.lastGap.load(std::memory_order_relaxed) }, { "worstGap", step.worstGap.load(std::memory_order_relaxed) },
-				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) }, { "armsFolded", step.folds.load(std::memory_order_relaxed) },
+				{ "lastSeam", step.lastSeam.load(std::memory_order_relaxed) },
 				{ "leftLit", step.leftLit.load(std::memory_order_relaxed) },
 				{ "bodiesCut", ShadowCut::gCuts.load(std::memory_order_relaxed) },
 				{ "lastRoots", ShadowCut::gLastRoots.load(std::memory_order_relaxed) } };

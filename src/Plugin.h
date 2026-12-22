@@ -264,10 +264,8 @@ namespace Plugin
 	void                      SetStrangeRunesLightOn(bool a_on);
 	[[nodiscard]] bool        StrangeRunesLoaded();   // StrangeRunes.esp's hand runes were found at data load
 	[[nodiscard]] bool        StrangeRunesHands();    // the switch on and Strange Runes loaded: its runes light the casting hands
-	[[nodiscard]] bool        HandAndStaffShadows();  // her hand and staff lights cast a shadow (Hooks.cpp PlaceHerShadow)
+	[[nodiscard]] bool        HandAndStaffShadows();  // the hands and what they hold cast one shadow (Hooks.cpp PlaceHerShadow)
 	void                      SetHandAndStaffShadows(bool a_on);
-	[[nodiscard]] bool        HandShadowsAnchored();  // Anchored: one steady shadow from between her hands (Illuminated's same setting)
-	void                      SetHandShadowsAnchored(bool a_on);
 	// the Shadows page's Spells ticks, one per kind of spell light (Settings.cpp, HandMerge.h's kind bits)
 	enum class SpellShadow : int
 	{
@@ -370,6 +368,7 @@ namespace Plugin
 
 	// Hooks.cpp: "Hand lights for" (the light budget for big fights) leaves this actor out - no hand light, no held light
 	[[nodiscard]] bool LeftOutByBudget(const RE::Actor* a_actor);
+	void               ReadyOldHands();  // the player update: hands readied before a light switch moved (HandLights.cpp, HandRedress.h)
 
 	// ------------------------------------------------------------------ Options.cpp: the switches
 	// the lights one 3D's cull found, held until AdoptOptionLights takes them into the list
@@ -399,6 +398,8 @@ namespace Plugin
 	void NoteReachWrite(const RE::NiPointLight* a_light, float a_before, float a_after);
 	// the fading module moved this light's inverse-square cutoff ("Reach follows" on Community Shaders): the same handshake
 	void NoteCutoffWrite(const RE::NiPointLight* a_light, float a_before, float a_after);
+	// the fading module cooled this light's color, or an item's choice (Choose Your Own Color) went on or off it: the same handshake
+	void NoteColorWrite(const RE::NiPointLight* a_light, const RE::NiColor& a_before, const RE::NiColor& a_after);
 	// a_hand: a hand light this plugin made (never one of RE::Light's flickering lights); a_dressed: what its dress wrote
 	// (DressHandLight), its Brightness bases - fade -1: none known, its values when this pass next meets it
 	// a_option: the option whose own strength slider a hand light answers to (kNone: none)
@@ -485,14 +486,7 @@ namespace Plugin
 	void                                                                                 NoteActorLoaded() noexcept;              // any thread: an actor's 3D came in, it may arrive with its weapon out (Held.cpp)
 	// the optional Bottled Shaders shadow download is installed (its marker file): Candlelight's body light casts a shadow
 	[[nodiscard]] bool ShadowPatch();
-	// on Community Shaders its own shadow system casts her shadows from lights of ours added as shadow lights (no carrier of ours for
-	// them there): true there while Hand and staff shadows is on and the mod's lights are
-	[[nodiscard]] bool HerShadowsByShaders();
-	// the same hand record with the omni shadow flag, for her own casts on Community Shaders; a_light itself when it has none
-	[[nodiscard]] RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light);
-	// a hand record in use whose twin could not be made: her hands keep the carrier on Community Shaders
-	[[nodiscard]] bool ShadowTwinsMissing();
-	// the hand records and their twins are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
+	// the hand records are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
 	// one and the game makes its light, so no cast reads a record half written. Taken before the hand lights' own lock, never inside it
 	[[nodiscard]] std::shared_mutex& RecordsWriting();
 	// RE::Light's own three kinds on Community Shaders (NativeShadows.cpp): the one of a ticked kind that lights her
@@ -504,7 +498,6 @@ namespace Plugin
 	void               NoteLoadingScreen(bool a_opened) noexcept;               // a loading screen ended (any thread): forgotten next update
 	[[nodiscard]] bool NativeShadowPending() noexcept;                          // a light is held as a native shadow, or on its way to or from one
 	[[nodiscard]] bool NativeShadowHolds(const RE::NiLight* a_light) noexcept;  // the light is cast natively now, or on its way
-	[[nodiscard]] bool NativeShadowKind(std::uint32_t a_kind) noexcept;         // an explosion, ground or enchanted weapon kind
 	// one light of our own made and registered the ReLight way (main thread; nullptr when it could not be) - held and body lights
 	[[nodiscard]] RE::BSLight* MakeOwnLight(const Stream& a_s, float a_fade, float a_reach, RE::NiNode* a_parent,
 		RE::ShadowSceneNode* a_scene, const char* a_name, RE::NiPointLight*& a_made, bool a_shadow = false);

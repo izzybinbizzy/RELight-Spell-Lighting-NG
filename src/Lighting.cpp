@@ -9,6 +9,7 @@
 
 #include "Plugin.h"
 
+#include "FireColors.h"
 #include "GameLighting.h"
 
 namespace Plugin
@@ -93,8 +94,12 @@ namespace Plugin
 	{
 		const float k = gVanillaSaturation.load(std::memory_order_relaxed);
 		const auto  lighting = gFound.load();
-		if ((lighting != Lighting::kVanilla && lighting != Lighting::kEnb) || k == 1.0f) {
+		if (lighting != Lighting::kVanilla && lighting != Lighting::kEnb) {
 			return a_color;
+		}
+		const auto byte = [](float a_c) { return static_cast<std::uint8_t>(std::lround(std::clamp(a_c, 0.0f, 1.0f) * 255.0f)); };
+		if (const FireColors::Rgb own{ byte(a_color.red), byte(a_color.green), byte(a_color.blue) }, shown = FireColors::OnScreen(own); shown != own) {
+			a_color = { shown.r / 255.0f, shown.g / 255.0f, shown.b / 255.0f };
 		}
 		const float grey = (a_color.red + a_color.green + a_color.blue) / 3.0f;
 		const auto  push = [&](float a_c) { return std::clamp(grey + (a_c - grey) * k, 0.0f, 1.0f); };

@@ -102,7 +102,7 @@ namespace Plugin
 		};
 
 		// whether a glow is added as a shadow light: her Candlelight with the optional Bottled Shaders shadow download; on Community
-		// Shaders every glow on her while the Glows tick is on (Community Shaders' shadow system casts it; no carrier there)
+		// Shaders every glow on her while the Glows tick is on (Community Shaders' shadow system casts it; no spell carrier there)
 		[[nodiscard]] bool ShadowFor(bool a_hers, const Stream& a_body)
 		{
 			const bool candle = a_body.key == "lightspellactorfx";

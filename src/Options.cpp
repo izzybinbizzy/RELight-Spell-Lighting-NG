@@ -356,7 +356,7 @@ namespace Plugin
 				if (const auto opt = OptionOfLight(a_light); OffFor(a_light, opt, true)) {
 					HoldOut(a_light, opt, true);
 				} else if (!HeldOutForOption(a_light) && !KeptOutByBudget(a_light)) {
-					a_light->SetAppCulled(false);
+					LightKit::ShowAgain(a_light);
 				}
 				return true;
 			});
@@ -689,7 +689,7 @@ namespace Plugin
 		std::erase_if(gHeldOut, [](Held& h) {
 			if (!OffFor(h.light, h.option, h.enchant)) {
 				if (MayGiveBack(h)) {
-					h.light->SetAppCulled(false);
+					LightKit::ShowAgain(h.light);
 				} else {
 					// the switch came back on while the weapon is put away: without the net it fell out of every list and stayed
 					// dark until the weapon was equipped again
@@ -791,7 +791,7 @@ namespace Plugin
 			} else if (enchant && FullySheathed(niLight)) {
 				SheathOut(niLight);  // the option walk may sleep: the net lights it on the draw
 			} else {
-				niLight->SetAppCulled(false);  // the switch went back on before the main thread came round
+				LightKit::ShowAgain(niLight);  // the switch went back on before the main thread came round
 			}
 		}
 	}

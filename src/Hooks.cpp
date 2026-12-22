@@ -25,6 +25,7 @@
 #	define NOMINMAX  // the build defines it too (xmake.lua)
 #endif
 #include "Fade.h"
+#include "StrangeRunes.h"
 #include "GroundConfig.h"
 #include "NoteRing.h"
 #include "Plugin.h"
@@ -82,16 +83,18 @@ namespace
 		return found;
 	}
 
-	// "Hand lights for - Everyone nearby": every other caster's casting light, its caster, and whether it is kept out now - out
-	// while the caster is far, back when near, out again when far (Illuminated's ApplyHandBudget). Main thread only; plain
-	// pointers, dropped by ForgetSpellLights
+	// "Hand lights for": every other caster's casting light, its caster, and whether it is kept out now - out while the choice
+	// leaves the caster out, back when it does not (Illuminated's ApplyHandBudget). Main thread only; plain pointers, dropped by
+	// ForgetSpellLights
 	struct BudgetLight
 	{
 		RE::FormID caster{ 0 };
 		bool       out{ false };
 	};
 	std::unordered_map<RE::NiLight*, BudgetLight> gBudgetLights;
-	constexpr int                                 kEveryoneNearby = 1;  // the Hand lights for choice (Menu.cpp kWho)
+	bool                                          gBudgetLook{ false };  // a light came in, or one's caster is no longer as noted
+	bool                                          gBudgetHeld{ false };  // the last look kept a light out
+	constexpr int                                 kEveryoneNearby = 1;   // the Hand lights for choice (Menu.cpp kWho)
 	// a far caster's light made on any thread, kept out until its task writes gBudgetLights (a twin must not light it before)
 	std::mutex                       gBudgetPendingLock;
 	std::unordered_set<RE::NiLight*> gBudgetPending;
@@ -128,16 +131,25 @@ namespace
 		return actor && Plugin::LeftOutByBudget(actor);  // the one budget rule, for held lights too (Held.cpp)
 	}
 
-	// "Everyone nearby" only: every other caster's light is made and followed, kept out while the caster is far
+	// "Everyone nearby" only: a far caster's light is made too, kept out until the caster is near
 	[[nodiscard]] bool NearbyBudget() { return !Plugin::PerformanceMode() && Plugin::HandLightsFor() == kEveryoneNearby; }
 
-	// main thread, before the switches: each caster asked once a frame; a light whose caster came near is lit again here (a
-	// switched-off one goes out again in UpdateOptionLights), one whose caster is far goes out
+	// followers only: nothing in the game says that one was dismissed
+	[[nodiscard]] bool FollowerBudget() { return (Plugin::PerformanceMode() ? (std::max)(Plugin::HandLightsFor(), 2) : Plugin::HandLightsFor()) == 2; }
+
+	// main thread, before the switches: each caster asked once a frame under "Everyone nearby", else only after a setting changed
+	// or gBudgetLook; a light whose caster counts again is lit again here (a switched-off one goes out again in
+	// UpdateOptionLights), one whose caster is left out goes out
 	void UpdateBudgetLights()
 	{
-		if (gBudgetLights.empty()) {
+		static std::uint32_t lastGen = ~0u;
+		const auto           gen = Plugin::SettingsGeneration();
+		if (gBudgetLights.empty() || (gen == lastGen && !gBudgetLook && !NearbyBudget() && !FollowerBudget())) {
 			return;
 		}
+		lastGen = gen;
+		gBudgetLook = false;
+		gBudgetHeld = false;
 		const LightKit::Cost::Pass                                 pass{ 4, "budget lights" };
 		static std::unordered_map<RE::FormID, std::optional<bool>> leftOut;  // main thread; its storage kept between frames
 		leftOut.clear();
@@ -149,21 +161,23 @@ namespace
 				}
 			}
 			if (!it->second) {
+				gBudgetHeld = gBudgetHeld || b.out;
 				continue;  // its caster not found: left as it is
 			}
 			if (*it->second) {
 				light->SetAppCulled(true);
 			} else if (b.out && !Plugin::HeldOutForOption(light) && !Plugin::HandLightHeldOut(light)) {
-				light->SetAppCulled(false);
+				LightKit::ShowAgain(light);
 			}
 			b.out = *it->second;
+			gBudgetHeld = gBudgetHeld || b.out;
 		}
 	}
 
-	// main thread, after the switches: a light a switch gave back stays out while its caster is far
+	// main thread, after the switches: a light a switch gave back stays out while its caster is left out
 	void HoldBudgetLightsOut()
 	{
-		if (gBudgetLights.empty()) {
+		if (!gBudgetHeld || gBudgetLights.empty()) {
 			return;
 		}
 		const LightKit::Cost::Pass pass{ 6, "budget held out" };
@@ -261,49 +275,30 @@ namespace
 		return name && std::string_view(name) == "RSABody" && Plugin::ShadowSystem();
 	}
 
-	// a light the scene holds as a shadow light casts its own shadow (Community Shaders' system draws it): the carrier leaves it. Asked
-	// only for her own hand and spell lights while the carrier looks at them, under the scene's light lock (main thread)
-	bool CastsOwn(RE::NiPointLight* a_light)
+	// the kind of a light the shader mod may cast itself (NativeShadows.cpp): none of what the player holds, whose one shadow the carry draws
+	[[nodiscard]] std::uint32_t NativeKindOf(RE::NiPointLight* a_light)
 	{
-		auto* scene = LightKit::Scene();
-		if (!scene || !a_light) {
-			return false;
-		}
-		auto&                     lists = scene->GetRuntimeData();
-		const RE::BSSpinLockGuard guard(lists.lightQueueLock);
-		return std::ranges::any_of(lists.activeShadowLights, [a_light](const RE::NiPointer<RE::BSLight>& a_bs) { return a_bs && a_bs->light.get() == a_light; });
+		return HandMerge::Detail::HeldIn(a_light, RE::PlayerCharacter::GetSingleton()) ? 0 : SpellKindOf(a_light);
 	}
 
-	// on Community Shaders RE::Light's own three kinds are cast natively (NativeShadows.cpp): the carrier leaves every light of theirs of
-	// those kinds, cast or not, as it leaves a light that casts its own
-	bool CastsOwnOrNative(RE::NiPointLight* a_light)
-	{
-		return CastsOwn(a_light) || (Plugin::IsReLightLight(a_light) && Plugin::NativeShadowKind(SpellKindOf(a_light)));
-	}
-
-	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
-	// own: Dynamic, one shadow that moves with her arms, or Anchored, one that holds its shape (HandMerge.h)
+	// main thread, each frame, after every writer of the player's lights: the light of the hands and of what they hold casts one shadow
+	// through one light of our own, on every lighting (HandMerge.h). Where the shader mod's own shadow system runs, no spell carrier stands
+	// beside it: it casts the glows and streams handed to it as shadow lights (BodyLights.cpp, Rows.cpp) and one of RE::Light's own
+	// explosions, ground lights and other people's enchanted weapons (NativeShadows.cpp)
 	void PlaceHerShadow()
 	{
 		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
-		const bool                      off = Plugin::AllLightsOff();
-		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
+		const bool                      on = !Plugin::AllLightsOff();
+		const bool                      shaders = Plugin::ShadowSystem();
+		const std::uint32_t             kinds = on ? Plugin::SpellShadowKinds() : 0;
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
-		if (Plugin::ShadowSystem()) {
-			// the shader mod's own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
-			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp); the carrier takes
-			// only a light that casts none of its own, judged by the scene's own list - a plain record's cast, one made before its twin, a
-			// refused registration - and joins those side by side (both hands, both sprays), the one way the menu shows here (Dynamic)
-			static constexpr HandMerge::Mod byShaders{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf, .castsOwn = CastsOwnOrNative, .castByShaders = true };
-			Plugin::PlaceNativeShadow(!off, off ? 0 : Plugin::SpellShadowKinds(), SpellKindOf);
-			HandMerge::gAnchored.store(false, std::memory_order_relaxed);
-			HandMerge::Carry(byShaders, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
-			return;
-		}
-		if (Plugin::NativeShadowPending()) {
+		HandMerge::gFlagWords.store(Plugin::LightLimitFix(), std::memory_order_relaxed);
+		HandMerge::Carry(mod, on && Plugin::HandAndStaffShadows(), shaders ? 0 : kinds);
+		if (shaders) {
+			Plugin::PlaceNativeShadow(on, kinds, NativeKindOf);
+		} else if (Plugin::NativeShadowPending()) {
 			Plugin::PlaceNativeShadow(false, 0, nullptr);  // its system was switched off since: what it still holds goes back to plain
 		}
-		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 
 	// what the spell-light hook knew about a light it made: an address and ids only, never a held object
@@ -353,8 +348,13 @@ namespace
 			auto*     caster = a_note.isHand ? RE::TESForm::LookupByID<RE::Actor>(a_note.owner) : nullptr;
 			const int nature = caster ? Plugin::NatureOfHand(caster, a_note.left) : -1;
 			NoteMagicLight(light, a_note.key, a_note.ours, a_note.key.empty() ? Pulse::Kind::kNone : a_note.kind, a_note.dressed, nature);
+			// a casting light new in a hand wakes the fading hands' pass: a spell's draw sends no event it hears (a bolt's or burst's owner is no actor)
+			if (const auto* owner = RE::TESForm::LookupByID<RE::Actor>(a_note.owner)) {
+				Fade::HandLit(owner);
+			}
 			if (a_note.budgetCaster != 0 && gMagicLights.contains(light.get())) {
 				gBudgetLights[light.get()] = { a_note.budgetCaster, a_note.distant };
+				gBudgetLook = true;
 			}
 		});
 		return light != nullptr;
@@ -452,11 +452,10 @@ namespace
 		RE::NiNode* a_node, bool a_forceDynamic, bool a_useLightRadius, bool a_affectRequesterOnly)
 	{
 		const bool distant = LeftOutCaster(a_ref);
-		const bool nearby = NearbyBudget();
-		if (distant && !nearby) {
+		if (distant && !NearbyBudget()) {
 			return nullptr;
 		}
-		const RE::FormID budgetCaster = nearby && a_ref && a_ref->As<RE::Actor>() && !a_ref->IsPlayerRef() ? a_ref->GetFormID() : 0;
+		const RE::FormID budgetCaster = a_ref && a_ref->As<RE::Actor>() && !a_ref->IsPlayerRef() ? a_ref->GetFormID() : 0;
 		// our hand lights are made with the game's own function and never reach RE::Light, which would switch off
 		// a casting light it has no config for (an in-memory record can have none)
 		// the records' lock before the hand lookup, held through the record's read: a menu change writes the hand table and the
@@ -481,13 +480,8 @@ namespace
 		RE::NiPointLight* made = nullptr;
 		Plugin::Dressed   dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
 		if (hand) {
-			// her shadow: on Community Shaders her cast is made from the record's shadow twin, so the game adds her casting light as a
-			// shadow light and Community Shaders' own shadow system casts it (every other caster wears the plain record); elsewhere a
-			// light of our own carries her hand lights (HandMerge.h, the player update). The record is read at the cast: a change of the
-			// switch takes hold at her next cast
 			// the record is read whole under the lock taken above (ApplyHandLights writes under it, held alone)
-			auto* record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
-			made = netimmerse_cast<RE::NiPointLight*>(record->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
+			made = netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
 			writing.unlock();
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
@@ -750,6 +744,7 @@ namespace
 				Plugin::TakeBodyNotes();  // the bodies that came or went on the game's loader threads (Events.cpp)
 				TakeMagicLoads();         // the projectiles, explosions and hazards that loaded on those threads
 				SettleWaitingMade();      // spell lights made before their character's 3D was stored, while any wait
+				Plugin::ReadyOldHands();  // hands readied before a light switch moved, only after ApplyHandLights asked
 				UpdateBudgetLights();
 				Plugin::UpdateOptionLights();
 				HoldBudgetLightsOut();
@@ -763,7 +758,7 @@ namespace
 				Plugin::UpdateBrightness(a_delta);
 				Fade::UpdateHands(a_delta);
 				Plugin::TickGroundLights();    // off Community Shaders the hand lights' twins copy this frame's numbers (GroundLights.cpp)
-				PlaceHerShadow();              // last: her hand and staff lights as every pass above left them
+				PlaceHerShadow();              // last: the player's lights as every pass above left them
 				Plugin::TickBurningBanners();  // a banner the game said started or stopped burning (BurningBanners.cpp)
 				LightKit::Cost::FrameEnd();
 			});
@@ -805,6 +800,9 @@ namespace
 			const bool started = func(a_this);
 			Plugin::NoteSweep(Plugin::SweepWhy::kArtInit);
 			Plugin::NoteArtStarted();
+			if (StrangeRunes::Yielding().load(std::memory_order_relaxed)) {
+				Fade::WakeHands();  // a rune's art starts with its light: the hands' pass looks whose hand it is
+			}
 			if constexpr (std::is_same_v<T, RE::ShaderReferenceEffect>) {
 				Plugin::NoteOptionsLook();
 			}
@@ -1075,7 +1073,9 @@ bool Plugin::KeptOutByBudget(RE::NiLight* a_light)
 		return gBudgetPending.contains(a_light);
 	}
 	const auto* actor = CasterOf(it->second);
-	return actor ? LeftOutByBudget(actor) : it->second.out;
+	const bool  out = actor ? LeftOutByBudget(actor) : it->second.out;
+	gBudgetLook = gBudgetLook || out != it->second.out;
+	return out;
 }
 
 bool Plugin::BudgetByDistance() { return NearbyBudget(); }

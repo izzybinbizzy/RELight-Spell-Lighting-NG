@@ -70,8 +70,7 @@ namespace Plugin
 		std::atomic<bool>               gWeapons{ true };
 		std::atomic<bool>               gEnchantedWeapons{ true };
 		std::atomic<bool>               gStrangeRunes{ false };  // 1 = Strange Runes' runes light the casting hands
-		std::atomic<bool>               gHerShadows{ true };     // 1 = her hand and staff lights cast a shadow (Hooks.cpp PlaceHerShadow)
-		std::atomic<bool>               gHandShadows{ false };   // the hand shadow style: 0 = Dynamic, a shadow per lit hand; 1 = Anchored
+		std::atomic<bool>               gHerShadows{ true };     // 1 = the hands and what they hold cast one shadow (Hooks.cpp PlaceHerShadow)
 		// the Shadows page's Spells ticks (SpellShadow): sprays / streams / bolts, explosions, ground effects, glows on people, enchanted
 		// weapons; false: that kind of spell light casts no shadow
 		std::array<std::atomic<bool>, 5>       gSpellShadows{ true, true, true, true, true };
@@ -144,7 +143,6 @@ namespace Plugin
 			{ "EnchantedWeapons", [] { return gEnchantedWeapons ? 1 : 0; }, [](int v) { gEnchantedWeapons = v != 0; } },
 			{ "StrangeRunesLight", [] { return gStrangeRunes ? 1 : 0; }, [](int v) { gStrangeRunes = v != 0; } },
 			{ "HerShadows", [] { return gHerShadows ? 1 : 0; }, [](int v) { gHerShadows = v != 0; } },
-			{ "HandShadowStyle", [] { return gHandShadows ? 1 : 0; }, [](int v) { gHandShadows = v == 1; } },
 			{ "StreamShadows", [] { return gSpellShadows[0] ? 1 : 0; }, [](int v) { gSpellShadows[0] = v != 0; } },
 			{ "ExplosionShadows", [] { return gSpellShadows[1] ? 1 : 0; }, [](int v) { gSpellShadows[1] = v != 0; } },
 			{ "GroundShadows", [] { return gSpellShadows[2] ? 1 : 0; }, [](int v) { gSpellShadows[2] = v != 0; } },
@@ -160,7 +158,7 @@ namespace Plugin
 			{ "ThrallSheathed", [] { return gThrallSheathed ? 1 : 0; }, [](int v) { gThrallSheathed = v != 0; } },
 			{ "ENBShaderLights", [] { return gEnbShaderLights ? 1 : 0; }, [](int v) { gEnbShaderLights = v != 0; } },
 			{ "WardColor", [] { return gWard.load(); }, [](int v) { gWard = std::clamp(v, 0, 1); } },
-			{ "HandLightsFor", [] { return gHandsFor.load(); }, [](int v) { gHandsFor = std::clamp(v, 0, 3); } },
+			{ "HandLightsFor", [] { return gHandsFor.load(); }, [](int v) { SetHandLightsFor(v); } },
 			{ "AutoLights", [] { return gAuto ? 1 : 0; }, [](int v) { gAuto = v != 0; } },
 			{ "AllLightsOff", [] { return gAllOff ? 1 : 0; }, [](int v) { gAllOff = v != 0; } },
 			{ "FireArt", [] { return gArt[0].load(); }, [](int v) { SetArtPick(0, v); } },
@@ -358,10 +356,10 @@ namespace Plugin
 				picksRead = picksRead || IsPickKey(key);
 				pulseRead = pulseRead || SameText(key, "PulseShapes");
 				dynamicRead = dynamicRead || SameText(key, "DynamicLighting");
-				// the glow limit's switch and count and Dim in daylight left the menu in 3.1, "A shadow from each hand" in 4.3: an older
-				// file's keys pass quietly
+				// the glow limit's switch and count and Dim in daylight left the menu in 3.1, "A shadow from each hand" in 4.3, "Hand shadow
+				// style" in 4.5: an older file's keys pass quietly
 				if (!SameText(key, "GlowLimit") && !SameText(key, "GlowLimitCount") && !SameText(key, "DimInDaylight") && !SameText(key, "HandShadows") &&
-					!ApplySetting(key, *v)) {
+					!SameText(key, "HandShadowStyle") && !ApplySetting(key, *v)) {
 					problems.push_back(std::format("{}: not a setting", key));
 				}
 			} else if (strengths) {
@@ -665,15 +663,6 @@ namespace Plugin
 		}
 	}
 
-	bool HandShadowsAnchored() { return gHandShadows; }
-
-	void SetHandShadowsAnchored(bool a_on)
-	{
-		if (gHandShadows.exchange(a_on) != a_on) {
-			SKSE::log::info("hand shadow style: {}", a_on ? "Anchored" : "Dynamic");
-		}
-	}
-
 	bool SpellShadowOn(SpellShadow a_kind)
 	{
 		const auto i = static_cast<std::size_t>(a_kind);
@@ -850,7 +839,13 @@ namespace Plugin
 	}
 
 	int  HandLightsFor() { return gHandsFor; }
-	void SetHandLightsFor(int a_v) { gHandsFor = std::clamp(a_v, 0, 3); }
+	void SetHandLightsFor(int a_v)
+	{
+		a_v = std::clamp(a_v, 0, 3);
+		if (gHandsFor.exchange(a_v) != a_v) {
+			BumpSettings();
+		}
+	}
 	bool AutoLightsOn() { return gAuto; }
 	void SetAutoLightsOn(bool a_on) { gAuto = a_on; }
 	bool AllLightsOff() { return gAllOff; }

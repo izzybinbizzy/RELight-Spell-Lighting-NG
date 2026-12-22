@@ -13,14 +13,15 @@ plugin adds what RE::Light cannot do from a config.
 - **Sprays and bolts lit along their length** - each keeps its own light and wears a row of small lights along it.
 - **The lighting is detected automatically** (Community Shaders, ENB or Vanilla) - off Community Shaders the hand lights
   are drawn for the game's own lighting and light the ground too.
-- A switch for every installed option and patch, Brightness and Reach, presets, Lights by Item, Fading, the charge gems,
+- A switch for every installed option and patch, Brightness and Reach, presets, Choose Your Own Color, Fading, the charge gems,
   a budget for big fights, wards (stepping aside for Dynamic Wards), FleshFX colors and VAER Reborn's swirls kept.
 - Its effect hooks follow [Light Placer](https://github.com/powerof3/LightPlacer) by powerof3 (GPL-3.0, used with permission).
-- **Reticle bars through Reticle Arcs** - with Reticle Arcs installed, each hand's spell light, a bound weapon's time and
+- **Reticle bars through Reticle Arcs** - with Reticle Arcs installed, a bound weapon's time and
   an enchanted weapon's charge are offered to it as add-on bars (its published interface only); no reticle of its own.
 
 ## Requires
-SKSE, Address Library for SKSE Plugins, RE::Light and SKSE Menu Framework (the settings page and the HUD). In Skyrim VR:
+SKSE, Address Library for SKSE Plugins, RE::Light, powerofthree's Tweaks and SKSE Menu Framework
+(the settings page and the HUD). In Skyrim VR:
 SKSE VR, the VR Address Library and ReLight VR, with the VR build of this plugin (built with `GLOW_VR=1`). Reticle Arcs
 is optional.
 

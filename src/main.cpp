@@ -58,6 +58,7 @@
 #include "RuntimeGuard.h"
 #include "ShieldWardWatch.h"
 #include "StaffFired.h"
+#include "StrangeRunes.h"
 
 namespace
 {
@@ -152,6 +153,7 @@ namespace
 				"the data-load work stopped part way: {} - what ran before it keeps its work, the rest is not "
 				"done this session",
 				e.what());
+			LightKit::Guarded("Strange Runes' lights given back", []() { StrangeRunes::GiveBack(); });
 		}
 	}
 
