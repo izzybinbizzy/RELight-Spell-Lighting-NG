@@ -41,9 +41,18 @@ namespace Plugin
 			RE::ShadowSceneNode::LIGHT_CREATE_PARAMS plain{};      // RE::Light's registration, read off its entry: given back
 			std::uint8_t                             unk060{ 0 };  // what RE::Light wrote on its entry (1 candle, 2 chandelier)
 			Step                                     step{ Step::kNone };
-			std::uint32_t                            since{ 0 };  // the update it reached its step
-			std::uint32_t                            tries{ 0 };  // plain put-backs the scene refused so far
+			std::uint32_t                            since{ 0 };        // the update it reached its step
+			std::uint32_t                            tries{ 0 };        // plain put-backs the scene refused so far
+			const RE::BSLight*                       filed{ nullptr };  // its shadow entry, by address only: LightKit::Rooms has it
 		};
+
+		// its shadow entry is no longer this one's to file again
+		void ForgetFiled(Native& a_n)
+		{
+			if (const auto* filed = std::exchange(a_n.filed, nullptr)) {
+				LightKit::Rooms::Forget(filed);
+			}
+		}
 
 		Native        gCast;     // the light cast now, or on its way there
 		Native        gLeaving;  // the light it took over from, on its way back to plain
@@ -157,7 +166,13 @@ namespace Plugin
 		// the first half of a move: off the scene by its NiLight (the engine's own removal)
 		void TakeOffNow(RE::ShadowSceneNode* a_scene, Native& a_n, Step a_step)
 		{
-			a_scene->RemoveLight(a_n.light.get());
+			// a shadow light through LightKit's: filed again this frame, it waits in the add queue too and would come back
+			if (const auto held = LightKit::HeldByScene(a_n.filed); held && held->light.get() == a_n.light.get()) {
+				LightKit::TakeOff(a_scene, held);
+			} else {
+				a_scene->RemoveLight(a_n.light.get());
+			}
+			ForgetFiled(a_n);
 			a_n.step = a_step;
 			a_n.since = gUpdate;
 		}
@@ -206,6 +221,7 @@ namespace Plugin
 			}
 			if (a_n.step == Step::kToShadow && entry) {
 				LightKit::Rooms::Keep(entry, light->world.translate);
+				a_n.filed = entry;
 				a_n.step = Step::kShadow;
 				a_n.since = gUpdate;
 			} else {
@@ -249,6 +265,7 @@ namespace Plugin
 					continue;
 				}
 				if (!one->light || !one->light->parent || !a_body || top(one->light.get()) != top(a_body)) {
+					ForgetFiled(*one);
 					*one = {};
 					continue;
 				}
@@ -258,6 +275,7 @@ namespace Plugin
 						continue;
 					}
 				}
+				ForgetFiled(*one);
 				one->step = Step::kToPlain;
 				one->since = gUpdate;
 				one->tries = 0;
@@ -316,6 +334,7 @@ namespace Plugin
 		}
 		// a cast light the game or RE::Light took off the scene (its explosion ended, a cell change): nothing of ours is left to give back
 		if (gCast.step == Step::kShadow && (!gCast.light->parent || Find(scene, gCast.light.get()) == Where::kOut)) {
+			ForgetFiled(gCast);
 			gCast = {};
 		}
 		if (!on) {
@@ -425,6 +444,7 @@ namespace Plugin
 		// the next updates choose again
 		gLoading = false;
 		gLoadsDone = gLoadsSeen.load(std::memory_order_acquire);
+		ForgetFiled(gCast);
 		gCast = {};
 		gLeaving = {};
 	}
