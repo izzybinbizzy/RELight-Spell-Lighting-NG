@@ -16,11 +16,12 @@
 // The color is remembered like the fade: what RE::Light writes is the new base, what we wrote is never taken for one.
 // A flesh spell's light where FleshFX's look wins (LightKit.h FleshFx) is drawn in FleshFX's hue at the strength of that base.
 // The fading module (Fade*.cpp, Illuminated's) scales some of the same lights by charge and magicka right after this pass
-// and after each enchantment effect's update; it reports each fade it writes (NoteFadeWrite) and each reach it writes
-// (NoteReachWrite), so its write is never taken for a new base here and the two never compound. Lock order: the fading
-// module's lock, then gSeenLock.
+// and after each enchantment effect's update; it reports each fade, reach, cutoff and color it writes (NoteFadeWrite and its
+// kin), so its write is never taken for a new base here and the two never compound. A light it wrote before this pass first took
+// it is given back whole first (Fade::GiveBackHeld). Lock order: the fading module's lock, the turn, then gSeenLock.
 
 #include "EffectElements.h"
+#include "Fade.h"
 #include "GroundElement.h"
 #include "Plugin.h"
 
@@ -49,7 +50,7 @@ namespace Plugin
 			bool                       ours{ false };                // a hand light this plugin made: our re-dress moves its phase, RE::Light never flickers it
 			bool                       outByUs{ false };             // culled here because its body went: it comes back if its body does
 			bool                       spray{ false };               // a spray's or bolt's own light: a Choose Your Own Color pick colors it
-			bool                       rebase{ true };               // ours: take the base from the light once - it was just made or re-dressed
+			bool                       rebase{ true };               // its bases are still to be taken from the light: a new row, or ours just made or re-dressed
 			bool                       described{ false };           // its object's tint, strength, option, element and spray are read
 			float                      written{ -1.0f };             // the fade we last wrote
 			float                      baseRadius{ 0.0f };           // the reach RE::Light last gave it
@@ -347,6 +348,20 @@ namespace Plugin
 		}
 	}
 
+	void NoteColorWrite(const RE::NiPointLight* a_light, const RE::NiColor& a_before, const RE::NiColor& a_after)
+	{
+		std::lock_guard l{ gSeenLock };
+		const auto      it = gSeen.find(a_light);
+		if (it == gSeen.end() || it->second.walked == 0) {
+			return;  // its first walk has the fading module give the light back whole
+		}
+		// a color neither pass wrote is its owner's (a hand light dressed again), met by the fading first: the base the next walk would have taken
+		if (!SameColor(it->second.wroteDiffuse, a_before)) {
+			it->second.baseDiffuse = a_before;
+		}
+		it->second.wroteDiffuse = a_after;
+	}
+
 	void NoteFadeWrite(const RE::NiPointLight* a_light, float a_before, float a_after)
 	{
 		std::lock_guard l{ gSeenLock };
@@ -457,30 +472,43 @@ namespace Plugin
 			if (KnownNotOurs(niLight) || IsRowLight(niLight)) {
 				return;
 			}
+			// looked up before the locks: only this thread adds or drops a row
+			auto        it = gSeen.find(niLight);
+			const auto* object = it == gSeen.end() ? BaseOf(niLight) : nullptr;
+			if (it == gSeen.end() && !OursByObject(niLight, object)) {
+				// only OUR lights are remembered; the others are remembered as not ours. One whose reference has no base yet (its 3D still
+				// loading) is not cached: it may turn out ours
+				if (object && !IsEnchantLight(niLight)) {
+					gNotOurs.insert_or_assign(niLight, NotOurs{ niLight->name.c_str(), niLight->parent, gFrame });
+				}
+				return;
+			}
+			// a light whose values are still to be taken (rebase) may carry the fading's or an item's writes: they find it in the hand, this walk
+			// only once the scene lists it. It is given back whole, their lock held until it is taken here, or an effect's update could write it
+			// again in between; they write it again right after this pass
+			const bool                   untaken = it == gSeen.end() || it->second.walked == 0 || it->second.rebase;
+			std::unique_lock<std::mutex> fading;
+			if (untaken) {
+				fading = Fade::Writing();
+			}
+			const auto turn = LightKit::Turn();
+			if (untaken) {
+				// before gSeenLock, which its reports take
+				Fade::GiveBackHeld(netimmerse_cast<RE::NiPointLight*>(niLight));
+			}
 			// gSeenLock is taken per light, not across the walk: the fading module's NoteFadeWrite (the effect updates)
 			// never waits for the whole pass (the re-score's RELight issue 2); the turn first (LightKit.h's order)
-			const auto      turn = LightKit::Turn();
 			std::lock_guard l{ gSeenLock };
-			auto            it = gSeen.find(niLight);
 			if (it == gSeen.end()) {
-				// only OUR lights are remembered; the others are remembered as not ours
-				const auto* base = BaseOf(niLight);
-				if (!OursByObject(niLight, base)) {
-					// a light whose reference has no base yet (its 3D still loading) is not cached: it may turn out ours
-					if (base && !IsEnchantLight(niLight)) {
-						gNotOurs.insert_or_assign(niLight, NotOurs{ niLight->name.c_str(), niLight->parent, gFrame });
-					}
-					return;
-				}
 				gNotOurs.erase(niLight);
 				// a spray's or bolt's light made where our hook did not dress it moves with its projectile all the same: the
 				// moving-light mark, so RE::Light's flicker prevention lets it reach every surface (Streams.cpp DressStreamLight)
-				if (IsSprayProjectileLight(base)) {
+				if (IsSprayProjectileLight(object)) {
 					niLight->fadeAmount = kMovingLightMark;
 				}
 				KeepLight(niLight);
-				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(base), .from = base, .tintEpoch = epoch, .strength = StrengthOfBase(base), .option = OptionOf(base), .element = ElementOfBase(base) }).first;
-				it->second.spray = IsSprayProjectileLight(base);
+				it = gSeen.emplace(niLight, Seen{ .tint = TintOf(object), .from = object, .tintEpoch = epoch, .strength = StrengthOfBase(object), .option = OptionOf(object), .element = ElementOfBase(object) }).first;
+				it->second.spray = IsSprayProjectileLight(object);
 				it->second.described = true;
 			} else if (!it->second.described) {
 				// a light its hook's task handed over before any walk met it: its object's data now, the bases its dress wrote kept;

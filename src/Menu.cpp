@@ -906,7 +906,7 @@ namespace Plugin
 				{ T("Skyrim's orange."),
 					T("A paler orange fire light. Needs Inferno - Fire Effects Redux."),
 					T("A deeper amber fire light. Needs Embers XD."),
-					T("The same fire light as Vanilla fire: it matches these flames. Needs Kittytail's Flame VFX Edit.") });
+					T("A deeper orange fire light. Needs Kittytail's Flame VFX Edit.") });
 			GlowHeading("Frost");
 			DrawArtPick(1, T("Frost Art"), { T("Vanilla / Arctic"), T("Kittytail") },
 				{ T("Skyrim's pale blue."),

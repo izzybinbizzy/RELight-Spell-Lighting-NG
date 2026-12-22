@@ -400,6 +400,8 @@ namespace Plugin
 	void NoteReachWrite(const RE::NiPointLight* a_light, float a_before, float a_after);
 	// the fading module moved this light's inverse-square cutoff ("Reach follows" on Community Shaders): the same handshake
 	void NoteCutoffWrite(const RE::NiPointLight* a_light, float a_before, float a_after);
+	// the fading module cooled this light's color, or an item's choice (Choose Your Own Color) went on or off it: the same handshake
+	void NoteColorWrite(const RE::NiPointLight* a_light, const RE::NiColor& a_before, const RE::NiColor& a_after);
 	// a_hand: a hand light this plugin made (never one of RE::Light's flickering lights); a_dressed: what its dress wrote
 	// (DressHandLight), its Brightness bases - fade -1: none known, its values when this pass next meets it
 	// a_option: the option whose own strength slider a hand light answers to (kNone: none)
