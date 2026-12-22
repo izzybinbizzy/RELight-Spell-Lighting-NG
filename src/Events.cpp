@@ -30,7 +30,7 @@ namespace Plugin
 			RenewBodyLights();
 			DropSheathedGlow();  // made again by its next pass
 			RenewGroundLights();
-			HandMerge::Drop();     // her shadow carriers too: the next player update hangs new ones
+			HandMerge::Drop();     // the player's shadow lights too: the next player update hangs new ones
 			DropBurningBanners();  // a banner lights again at its next stage
 		}
 
@@ -39,7 +39,6 @@ namespace Plugin
 		void AfterMenu()
 		{
 			if (ShadowSystemSwitchedOff()) {
-				RenewHeldLights();
 				RenewBodyLights();
 				DropSheathedGlow();
 				HandMerge::Drop();

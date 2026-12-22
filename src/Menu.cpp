@@ -1028,48 +1028,30 @@ namespace Plugin
 			const GlowStyle style;
 			DrawUnreadNotice();
 			GlowHeading("Spell Shadows", Icon::kBulb);
-			// Illuminated's same two settings: her hand and staff lights cast a shadow through lights of our own, on every lighting;
-			// the hand shadow style: Dynamic, a shadow that moves with the arms, or Anchored, one that holds its shape
-			bool herShadows = HandAndStaffShadows();
-			if (ImGuiMCP::Checkbox(T("Hand and staff shadows"), &herShadows)) {
-				SetHandAndStaffShadows(herShadows);
+			// Illuminated's same setting: the hands and what they hold cast one shadow through one light of our own, on every lighting
+			bool handShadows = HandAndStaffShadows();
+			if (ImGuiMCP::Checkbox(T("Hand and staff shadows"), &handShadows)) {
+				SetHandAndStaffShadows(handShadows);
 				SaveSettings();
 			}
-			MenuStyle::Tip(ShadowSystem() ?
-							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them. A change takes hold at the next cast or draw.") :
-							   T("The light in the player's hands and staves casts a shadow, on every lighting. Off: no shadow from them."));
+			MenuStyle::Tip(T("The light of the hands and of what they hold casts one shadow of the player, on every lighting. Off: no shadow from them."));
 
-			const std::vector<const char*> styles{ T("Dynamic"), T("Anchored") };
-			// where the shader mod's own shadow system casts the hands' shadow: Dynamic only, the style cannot change it there
-			const bool                     csStyle = ShadowSystem();
-			const std::vector<const char*> styleTips{ csStyle ? T("Each lit hand casts its own shadow, and it moves with the arms.") :
-																T("One shadow from the light in the hands. It moves with the arms, as a lamp held in them would."),
-				T("One steady shadow from between the hands, which holds its shape however the arms move.") };
-			int handStyle = HandShadowsAnchored() && !csStyle ? 1 : 0;
-			ImGuiMCP::BeginDisabled(!herShadows || csStyle);
-			ImGuiMCP::SetNextItemWidth(220.0f);
-			if (ChoiceCombo(T("Hand shadow style"), handStyle, styles, styleTips)) {
-				SetHandShadowsAnchored(handStyle == 1);
-				SaveSettings();
-			}
-			ImGuiMCP::EndDisabled();
-			MenuStyle::Tip(styleTips[static_cast<std::size_t>(handStyle)]);
-
-			// Illuminated's Spells heading: a tick per kind of spell light, in its order; the one that lights her most casts the shadow
+			// Illuminated's Spells heading: a tick per kind of spell light, in its order; the one that lights the player most casts the shadow
 			GlowHeading("Spells", Icon::kBulb);
-			const auto tick = [](const char* a_label, SpellShadow a_kind) {
+			const auto tick = [](const char* a_label, SpellShadow a_kind, const char* a_tip) {
 				bool on = SpellShadowOn(a_kind);
 				if (ImGuiMCP::Checkbox(a_label, &on)) {
 					SetSpellShadowOn(a_kind, on);
 					SaveSettings();
 				}
-				MenuStyle::Tip(T("Off: these spells cast no shadow; their light stays."));
+				MenuStyle::Tip(a_tip);
 			};
-			tick(T("Enchanted weapons"), SpellShadow::kEnchanted);
-			tick(T("Explosions"), SpellShadow::kExplosions);
-			tick(T("Glows on people"), SpellShadow::kGlows);
-			tick(T("Ground effects"), SpellShadow::kGround);
-			tick(T("Sprays, streams and bolts"), SpellShadow::kStreams);
+			const char* spells = T("Off: these spells cast no shadow; their light stays.");
+			tick(T("Enchanted weapons"), SpellShadow::kEnchanted, T("Off: other people's enchanted weapons cast no shadow; their light stays."));
+			tick(T("Explosions"), SpellShadow::kExplosions, spells);
+			tick(T("Glows on people"), SpellShadow::kGlows, spells);
+			tick(T("Ground effects"), SpellShadow::kGround, spells);
+			tick(T("Sprays, streams and bolts"), SpellShadow::kStreams, spells);
 		}
 
 #ifdef FADE_DEBUG_PAGE

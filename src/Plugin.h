@@ -264,10 +264,8 @@ namespace Plugin
 	void                      SetStrangeRunesLightOn(bool a_on);
 	[[nodiscard]] bool        StrangeRunesLoaded();   // StrangeRunes.esp's hand runes were found at data load
 	[[nodiscard]] bool        StrangeRunesHands();    // the switch on and Strange Runes loaded: its runes light the casting hands
-	[[nodiscard]] bool        HandAndStaffShadows();  // her hand and staff lights cast a shadow (Hooks.cpp PlaceHerShadow)
+	[[nodiscard]] bool        HandAndStaffShadows();  // the hands and what they hold cast one shadow (Hooks.cpp PlaceHerShadow)
 	void                      SetHandAndStaffShadows(bool a_on);
-	[[nodiscard]] bool        HandShadowsAnchored();  // Anchored: one steady shadow from between her hands (Illuminated's same setting)
-	void                      SetHandShadowsAnchored(bool a_on);
 	// the Shadows page's Spells ticks, one per kind of spell light (Settings.cpp, HandMerge.h's kind bits)
 	enum class SpellShadow : int
 	{
@@ -488,14 +486,7 @@ namespace Plugin
 	void                                                                                 NoteActorLoaded() noexcept;              // any thread: an actor's 3D came in, it may arrive with its weapon out (Held.cpp)
 	// the optional Bottled Shaders shadow download is installed (its marker file): Candlelight's body light casts a shadow
 	[[nodiscard]] bool ShadowPatch();
-	// on Community Shaders its own shadow system casts her shadows from lights of ours added as shadow lights (no carrier of ours for
-	// them there): true there while Hand and staff shadows is on and the mod's lights are
-	[[nodiscard]] bool HerShadowsByShaders();
-	// the same hand record with the omni shadow flag, for her own casts on Community Shaders; a_light itself when it has none
-	[[nodiscard]] RE::TESObjectLIGH* ShadowTwinOf(RE::TESObjectLIGH* a_light);
-	// a hand record in use whose twin could not be made: her hands keep the carrier on Community Shaders
-	[[nodiscard]] bool ShadowTwinsMissing();
-	// the hand records and their twins are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
+	// the hand records are written under this held alone (ApplyHandLights); the cast hook holds it shared while it reads
 	// one and the game makes its light, so no cast reads a record half written. Taken before the hand lights' own lock, never inside it
 	[[nodiscard]] std::shared_mutex& RecordsWriting();
 	// RE::Light's own three kinds on Community Shaders (NativeShadows.cpp): the one of a ticked kind that lights her

@@ -272,30 +272,29 @@ namespace
 		return name && std::string_view(name) == "RSABody" && Plugin::ShadowSystem();
 	}
 
-	// main thread, each frame, after every writer of her lights: her hand and staff lights cast their shadow through lights of our
-	// own: Dynamic, one shadow that moves with her arms, or Anchored, one that holds its shape (HandMerge.h)
+	// the kind of a light the shader mod may cast itself (NativeShadows.cpp): none of what the player holds, whose one shadow the carry draws
+	[[nodiscard]] std::uint32_t NativeKindOf(RE::NiPointLight* a_light)
+	{
+		return HandMerge::Detail::HeldIn(a_light, RE::PlayerCharacter::GetSingleton()) ? 0 : SpellKindOf(a_light);
+	}
+
+	// main thread, each frame, after every writer of the player's lights: the light of the hands and of what they hold casts one shadow
+	// through one light of our own, on every lighting (HandMerge.h). Where the shader mod's own shadow system runs, no spell carrier stands
+	// beside it: it casts the glows and streams handed to it as shadow lights (BodyLights.cpp, Rows.cpp) and one of RE::Light's own
+	// explosions, ground lights and other people's enchanted weapons (NativeShadows.cpp)
 	void PlaceHerShadow()
 	{
 		static constexpr HandMerge::Mod mod{ .name = "RELightSpellLightingNGShadowLight", .ours = HerOwnLight, .mark = Plugin::Ground::Mark, .spellKind = SpellKindOf };
-		const bool                      off = Plugin::AllLightsOff();
-		static bool                     carried = false;
-		if (Plugin::ShadowSystem()) {
-			// the shader mod's own shadow system casts what our lights hand it as shadow lights (MakeMagicLight's twin, Held.cpp,
-			// BodyLights.cpp, Rows.cpp) and RE::Light's own explosions, ground and enchanted lights (NativeShadows.cpp). No carrier of ours
-			// stands beside it: one there threw a second shadow and her arms' shadow in front of her
-			if (std::exchange(carried, false)) {
-				HandMerge::Drop();
-			}
-			Plugin::PlaceNativeShadow(!off, off ? 0 : Plugin::SpellShadowKinds(), SpellKindOf);
-			return;
-		}
-		carried = true;
-		HandMerge::gAnchored.store(Plugin::HandShadowsAnchored(), std::memory_order_relaxed);
+		const bool                      on = !Plugin::AllLightsOff();
+		const bool                      shaders = Plugin::ShadowSystem();
+		const std::uint32_t             kinds = on ? Plugin::SpellShadowKinds() : 0;
 		HandMerge::gInverseSquare.store(Plugin::InverseSquare(), std::memory_order_relaxed);
-		if (Plugin::NativeShadowPending()) {
+		HandMerge::Carry(mod, on && Plugin::HandAndStaffShadows(), shaders ? 0 : kinds);
+		if (shaders) {
+			Plugin::PlaceNativeShadow(on, kinds, NativeKindOf);
+		} else if (Plugin::NativeShadowPending()) {
 			Plugin::PlaceNativeShadow(false, 0, nullptr);  // its system was switched off since: what it still holds goes back to plain
 		}
-		HandMerge::Carry(mod, Plugin::HandAndStaffShadows() && !off, off ? 0 : Plugin::SpellShadowKinds());
 	}
 
 	// what the spell-light hook knew about a light it made: an address and ids only, never a held object
@@ -477,13 +476,8 @@ namespace
 		RE::NiPointLight* made = nullptr;
 		Plugin::Dressed   dressed{};  // what a hand light's dress wrote: its Brightness bases (the task carries them)
 		if (hand) {
-			// her shadow: on Community Shaders her cast is made from the record's shadow twin, so the game adds her casting light as a
-			// shadow light and Community Shaders' own shadow system casts it (every other caster wears the plain record); elsewhere a
-			// light of our own carries her hand lights (HandMerge.h, the player update). The record is read at the cast: a change of the
-			// switch takes hold at her next cast
 			// the record is read whole under the lock taken above (ApplyHandLights writes under it, held alone)
-			auto* record = a_ref && a_ref->IsPlayerRef() && Plugin::HerShadowsByShaders() ? Plugin::ShadowTwinOf(a_light) : a_light;
-			made = netimmerse_cast<RE::NiPointLight*>(record->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
+			made = netimmerse_cast<RE::NiPointLight*>(a_light->GenDynamic(a_ref, a_node, a_forceDynamic, a_useLightRadius, a_affectRequesterOnly));
 			writing.unlock();
 			dressed = Plugin::DressHandLight(made, *hand);  // only writes the fresh light's own fields
 			OutOfThePalm(made, a_node);
@@ -760,7 +754,7 @@ namespace
 				Plugin::UpdateBrightness(a_delta);
 				Fade::UpdateHands(a_delta);
 				Plugin::TickGroundLights();    // off Community Shaders the hand lights' twins copy this frame's numbers (GroundLights.cpp)
-				PlaceHerShadow();              // last: her hand and staff lights as every pass above left them
+				PlaceHerShadow();              // last: the player's lights as every pass above left them
 				Plugin::TickBurningBanners();  // a banner the game said started or stopped burning (BurningBanners.cpp)
 				LightKit::Cost::FrameEnd();
 			});
